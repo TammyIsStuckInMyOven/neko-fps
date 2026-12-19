@@ -144,6 +144,7 @@ class Counter:
         self.reader = threading.Thread(target=self.rates.read, args=(self.capture.stdout,), daemon=True)
         self.reader.start()
         self.capture_failed = False
+        self.ready_from = time.monotonic() + 0.6
         self.tray.run_detached()
 
     def menu(self):
@@ -161,6 +162,7 @@ class Counter:
         return Menu(
             MenuItem("Show overlay    Ctrl+Alt+F8", action("toggle"),
                      checked=lambda item: not self.hidden, default=True),
+            MenuItem("Test overlay", action("preview")),
             MenuItem("Games only", action("games"), checked=lambda item: self.settings["games"]),
             MenuItem("Corner    Ctrl+Alt+F7", choices("corner", ["Top right", "Bottom right",
                                                                  "Bottom left", "Top left"])),
@@ -184,6 +186,9 @@ class Counter:
             try:
                 if name == "toggle":
                     self.hidden = not self.hidden
+                elif name == "preview":
+                    self.hidden = False
+                    self.ready_from = time.monotonic()
                 elif name == "startup":
                     toggle_startup()
                 else:
@@ -220,16 +225,19 @@ class Counter:
             self.desktop = name.value in DESKTOP
         monitor = user.MonitorFromWindow(hwnd, 2)
         info = MonitorInfo(size=ct.sizeof(MonitorInfo))
-        eligible = (hwnd and not self.hidden and not self.desktop
-                    and user.GetMonitorInfoW(monitor, ct.byref(info))
+        on_screen = not self.hidden and user.GetMonitorInfoW(monitor, ct.byref(info))
+        eligible = (hwnd and on_screen and not self.desktop
                     and (not self.settings["games"] or game_window(hwnd, self.path, info.bounds)))
         self.rates.select(pid.value if eligible else None)
         fps = self.rates.rate()
-        if fps is None:
-            self.window.hide()
-        else:
-            face, color = self.neko.expression(fps, time.monotonic())
+        now = time.monotonic()
+        if fps is not None:
+            face, color = self.neko.expression(fps, now)
             self.window.draw(info.bounds, self.settings, face, color, fps)
+        elif on_screen and 0 <= now - self.ready_from < 3:
+            self.window.draw(info.bounds, self.settings, "(=^ω^=)", "#abebce", None)
+        else:
+            self.window.hide()
         return True
 
     def run(self):

@@ -1,0 +1,26 @@
+﻿Neko FPS  |  Windows x64
+
+1. Extract the ZIP to a folder you plan to keep.
+2. Open Neko FPS.exe. Windows may ask for administrator permission to read
+   frame events. You can run the app before or after starting your game.
+3. Look for the neko in the top-right corner. "Ready" appears briefly
+   while the app waits for a game. Live FPS takes its place when you play.
+
+Right-click the cat near the clock to test the overlay, choose a corner,
+adjust size and opacity, or turn on Start with Windows. Check the hidden
+icons arrow if you don't see it.
+
+Ctrl + Alt + F7    Move to the next corner
+Ctrl + Alt + F8    Hide or show the overlay
+Ctrl + Alt + F9    Quit Neko FPS
+
+If a game is missing, choose Test overlay on the desktop. Try borderless
+fullscreen in the game and switch off Games only in the tray menu. That
+allows the counter to follow other foreground apps as well.
+
+The game and FPS data stay on your PC. No sign-in is required.
+To remove Neko FPS, turn off Start with Windows, quit and delete the folder.
+Preferences are in %LOCALAPPDATA%\NekoFPS.
+
+Neko FPS uses Intel PresentMon for frame capture and pystray for its tray
+menu. The notices folder contains component licenses and pystray source.

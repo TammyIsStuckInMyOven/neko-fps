@@ -16,5 +16,10 @@ $expected = "809C339627136CB618B1C702A330045614D90BED42A9A4C74F0D817D8142845A"
 if ((Get-FileHash PresentMon.exe).Hash -ne $expected) {
     throw "Unexpected PresentMon file. Check the v2.6.1 x64 download."
 }
-& $python -m PyInstaller --onefile --windowed --noconfirm --name "Neko FPS" --add-binary "PresentMon.exe;." neko_fps.pyw
+New-Item -ItemType Directory -Force build | Out-Null
+& $python -c "import runpy; runpy.run_path('neko_fps.pyw')['tray_image']().save('build/neko.ico')"
+if ($LASTEXITCODE) { throw "Creating the app icon failed" }
+& $python -m PyInstaller --onefile --windowed --noconfirm --name "Neko FPS" --icon build/neko.ico --add-binary "PresentMon.exe;." neko_fps.pyw
 if ($LASTEXITCODE) { throw "Packaging Neko FPS failed" }
+& $python package_windows.py
+if ($LASTEXITCODE) { throw "Creating the portable ZIP failed" }

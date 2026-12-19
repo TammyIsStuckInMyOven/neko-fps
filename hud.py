@@ -39,7 +39,8 @@ class Badge:
         return mask
 
     def render(self, face, color, fps):
-        width = round((136 + max(0, len(str(fps)) - 3) * 10) * self.scale / SCALE)
+        extra_digits = max(0, len(str(fps)) - 3) if fps is not None else 0
+        width = round((136 + extra_digits * 10) * self.scale / SCALE)
         height = round(30 * self.scale / SCALE)
         badge = Image.new("RGBA", (width * SCALE, height * SCALE))
         draw = ImageDraw.Draw(badge)
@@ -47,10 +48,14 @@ class Badge:
                                radius=self.px(9), fill=(13, 15, 20, 210),
                                outline=(61, 65, 73, 140), width=self.px(0.8))
         badge.paste(color, (self.px(8), 0), self.face_mask(face))
-        draw.text((badge.width - self.px(32), self.px(15)), str(fps),
-                  font=self.digits, fill="white", anchor="rm")
-        draw.text((badge.width - self.px(10), self.px(16)), "FPS",
-                  font=self.unit, fill="#bec4ce", anchor="rm")
+        if fps is None:
+            draw.text((self.px(100), self.px(14)), "Ready",
+                      font=self.digits, fill="white", anchor="mm")
+        else:
+            draw.text((badge.width - self.px(32), self.px(15)), str(fps),
+                      font=self.digits, fill="white", anchor="rm")
+            draw.text((badge.width - self.px(10), self.px(16)), "FPS",
+                      font=self.unit, fill="#bec4ce", anchor="rm")
         return badge.resize((width, height), Image.Resampling.LANCZOS)
 
 
