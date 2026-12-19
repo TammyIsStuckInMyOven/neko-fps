@@ -1,38 +1,36 @@
-﻿Neko FPS  |  Windows x64
+﻿Neko FPS 2.0  |  Windows
 
-1. Extract the ZIP to a folder you plan to keep.
-2. Open Neko FPS.exe. Windows may ask for administrator permission to read
-   frame events. You can run the app before or after starting your game.
-3. Look for the neko in the top-right corner. "Ready" appears briefly
-   while the app waits for a game. Live FPS takes its place when you play.
+Extract the ZIP and open Neko FPS.exe. Left-click the cat near the clock
+for settings. Right-click for quick controls. Settings save automatically.
+The ARM64 edition requires Windows 11 with x64 app support for PresentMon.
 
-Right-click the cat near the clock to test the overlay, choose a corner,
-adjust size and opacity, or turn on Start with Windows. Check the hidden
-icons arrow if you don't see it.
+If Windows blocks frame capture, choose Enable FPS and review the Windows
+permission prompt. The app tries standard permissions first. A PC admin can
+grant Performance Log Users membership as an alternative. Sign out and back
+in after a membership change. Neko FPS never changes your group memberships.
 
-Choose Personality for Classic, Sleepy or Chaos. Choose Colour to keep a
-single colour or let Adaptive change it with your frame rate.
-
-Neko FPS checks abdulla.one for updates on launch and once a day while
-running. It verifies the release signature and ZIP checksum, then updates
-the executable for your next launch. Turn off Automatic updates in the tray
-to check manually.
-
-This build uses a self-signed Windows certificate. Windows may show an
-unknown publisher warning. Download it directly from https://abdulla.one/neko/
-and check the ZIP's SHA-256 against the value on the download page.
-
-Ctrl + Alt + F7    Move to the next corner
+Ctrl + Alt + F6    Drag the overlay once, then it becomes click-through again
+Ctrl + Alt + F7    Snap to the next corner
 Ctrl + Alt + F8    Hide or show the overlay
-Ctrl + Alt + F9    Quit Neko FPS
+Ctrl + Alt + F9    Quit
 
-If a game is missing, choose Test overlay on the desktop. Try borderless
-fullscreen in the game and switch off Games only in the tray menu. That
-allows the counter to follow other foreground apps as well.
+Use Settings to change shortcuts. Pick Add game and choose a game's .exe
+to store a separate appearance and position for its executable name. Reset
+removes that override. All games controls the default appearance.
+Try borderless fullscreen if the overlay is missing. Turn off Games only
+to track other foreground apps. Launch with --preview to try simulated FPS.
 
-The game and FPS data stay on your PC. No sign-in is required.
-To remove Neko FPS, turn off Start with Windows, quit and delete the folder.
-Preferences are in %LOCALAPPDATA%\NekoFPS.
+FPS and average frame time use the last second of presentation intervals.
+The 1% low is the reciprocal of the mean of the slowest 1% of those intervals.
+The cat sleeps after a minute of Windows input inactivity. Its record and
+stutter reactions use local session readings. They reset when you quit.
 
-Neko FPS uses Intel PresentMon for frame capture and pystray for its tray
-menu. The notices folder contains component licenses and pystray source.
+The current Windows signature is self-signed. Windows may show an unknown
+publisher warning. Download from https://abdulla.one/neko/ and compare the
+ZIP's SHA-256 with the download page. Updates check abdulla.one on launch
+and daily, verify the signature and checksum, and take effect on reopening.
+Disable Automatic updates to check manually. FPS data stays on your PC.
+
+To remove the app, turn off Start with Windows, quit, delete the extracted
+folder and optionally remove %LOCALAPPDATA%\NekoFPS. The notices folder
+contains the licenses for PresentMon, nlohmann/json and the LLVM runtime.

@@ -1,0 +1,677 @@
+﻿#include "core.h"
+#include "capture.h"
+#include "render.h"
+#include "update.h"
+
+constexpr UINT trayEvent = WM_APP + 1;
+constexpr UINT editPrefs = 301, showHide = 302, cycleCorner = 303, quitApp = 304, drag = 305;
+constexpr UINT quickMood = 400, quickTint = 410, quickSize = 420, quickOpacity = 430;
+const vector<UINT> hotActions{drag, cycleCorner, showHide, quitApp};
+const vector<string> sizeLabels{"Small", "Medium", "Large", "Extra large"};
+const vector<string> opacityLabels{"60%", "75%", "90%", "100%"};
+const vector<string> metricLabels{"FPS", "FPS and 1% low", "FPS and frame time",
+                                  "FPS, 1% low and frame time"};
+constexpr wchar_t runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+bool startup() {
+    DWORD bytes = 0;
+    return RegGetValueW(HKEY_CURRENT_USER, runKey, L"NekoFPS", RRF_RT_REG_SZ, nullptr, nullptr, &bytes) ==
+           ERROR_SUCCESS;
+}
+
+bool setStartup(bool enabled) {
+    if (!enabled)
+        return RegDeleteKeyValueW(HKEY_CURRENT_USER, runKey, L"NekoFPS") == ERROR_SUCCESS;
+    wstring cmd = L"\"" + executable().wstring() + L"\"";
+    return RegSetKeyValueW(HKEY_CURRENT_USER, runKey, L"NekoFPS", REG_SZ, cmd.c_str(),
+                           DWORD((cmd.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+}
+
+RECT monitorArea(HWND window) {
+    MONITORINFO info{sizeof(info)};
+    GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &info);
+    return info.rcMonitor;
+}
+
+template <class T> int indexOf(const vector<T> &options, const Json &value) {
+    return int(std::find(options.begin(), options.end(), value.get<T>()) - options.begin());
+}
+
+class App;
+App *app = nullptr;
+INT_PTR CALLBACK dialogProc(HWND, UINT, WPARAM, LPARAM);
+LRESULT CALLBACK windowProc(HWND, UINT, WPARAM, LPARAM);
+
+class App {
+    fs::path settings = settingsFile();
+    Json config = loadConfig(settings);
+    HWND window{}, dialog{}, foreground{};
+    std::unique_ptr<Hud> hud;
+    NOTIFYICONDATAW tray{};
+    Capture capture;
+    bool demo = false, hidden = false, dragging = false, moving = false, errorShown = false;
+    POINT offset{};
+    DWORD pid = 0;
+    wstring path;
+    string selected, current, dragProfile;
+    vector<string> profileNames;
+    Neko neko;
+    std::map<string, int> records;
+    ULONGLONG begin = GetTickCount64(), ready = begin + 3000, nextCheck = begin + 6000;
+    std::future<Release> update;
+    bool manual = false, installed = false;
+    UINT taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+
+    Json &profile(const string &name) {
+        auto &profiles = config["profiles"];
+        if (!name.empty() && profiles.contains(name))
+            return profiles[name];
+        return config;
+    }
+
+    void message(const wstring &text) {
+        if (dialog)
+            SetDlgItemTextW(dialog, MESSAGE, text.c_str());
+        else {
+            tray.uFlags = NIF_INFO;
+            lstrcpynW(tray.szInfoTitle, L"Neko FPS", 64);
+            lstrcpynW(tray.szInfo, text.c_str(), 256);
+            tray.dwInfoFlags = NIIF_INFO;
+            Shell_NotifyIconW(NIM_MODIFY, &tray);
+            tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+        }
+    }
+
+    void save() {
+        try {
+            fs::create_directories(settings.parent_path());
+            saveFile(settings, config.dump(2));
+        } catch (...) {
+            message(L"Could not save preferences in LocalAppData.");
+        }
+        if (dialog)
+            InvalidateRect(GetDlgItem(dialog, PREVIEW), nullptr, FALSE);
+    }
+
+    bool bindKeys(const vector<int> &keys) {
+        for (auto id : hotActions)
+            UnregisterHotKey(window, id);
+        bool success = true;
+        for (size_t i = 0; i < keys.size(); i++) {
+            int key = LOBYTE(keys[i]), mods = HIBYTE(keys[i]);
+            UINT flags = MOD_NOREPEAT;
+            if (mods & HOTKEYF_ALT)
+                flags |= MOD_ALT;
+            if (mods & HOTKEYF_CONTROL)
+                flags |= MOD_CONTROL;
+            if (mods & HOTKEYF_SHIFT)
+                flags |= MOD_SHIFT;
+            if (!key || !(flags & (MOD_ALT | MOD_CONTROL | MOD_SHIFT)) ||
+                !RegisterHotKey(window, hotActions[i], flags, key))
+                success = false;
+        }
+        return success;
+    }
+
+    void check(bool userRequest) {
+        if (demo || update.valid() || installed)
+            return;
+        manual = userRequest;
+        nextCheck = GetTickCount64() + 86400000;
+        if (manual)
+            message(L"Checking for updates…");
+        update = std::async(std::launch::async, [] { return downloadUpdate(); });
+    }
+
+    void handleUpdate(ULONGLONG now) {
+        if (config["updates"] && now >= nextCheck)
+            check(false);
+        if (!update.valid() || update.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return;
+        try {
+            auto release = update.get();
+            if (!manual && !config["updates"])
+                return;
+            if (release.tag.empty()) {
+                if (manual)
+                    message(L"You're up to date.");
+                return;
+            }
+            installUpdate(release.data);
+            installed = true;
+            if (manual || config["notify"])
+                message(L"Installed v" + wide(release.tag) + L". Reopen Neko FPS to use it.");
+        } catch (const std::exception &e) {
+            if (manual)
+                message(L"Update failed. " + wide(e.what()));
+        }
+    }
+
+    void preview() {
+        hidden = false;
+        ready = GetTickCount64() + 3000;
+    }
+
+    void toggleDrag() {
+        dragging = !dragging;
+        if (dragging) {
+            dragProfile = dialog ? selected : current;
+            hidden = false;
+        } else {
+            moving = false;
+            if (GetCapture() == window)
+                ReleaseCapture();
+        }
+        auto ex = GetWindowLongPtrW(window, GWL_EXSTYLE);
+        SetWindowLongPtrW(window, GWL_EXSTYLE, dragging ? ex & ~WS_EX_TRANSPARENT : ex | WS_EX_TRANSPARENT);
+        SetCursor(LoadCursorW(nullptr, dragging ? IDC_SIZEALL : IDC_ARROW));
+        if (dialog)
+            SetDlgItemTextW(dialog, POSITION, dragging ? L"Cancel drag" : L"Drag overlay");
+        hud->hide();
+    }
+
+    void releaseDrag() {
+        RECT area = monitorArea(window), r{};
+        GetWindowRect(window, &r);
+        auto &prefs = profile(dragProfile);
+        prefs["x"] = std::clamp(
+            MulDiv(r.left - area.left, 10000, std::max(1L, area.right - area.left - r.right + r.left)), 0,
+            10000);
+        prefs["y"] = std::clamp(
+            MulDiv(r.top - area.top, 10000, std::max(1L, area.bottom - area.top - r.bottom + r.top)), 0,
+            10000);
+        toggleDrag();
+        save();
+        preview();
+    }
+
+    void tick() {
+        ULONGLONG now = GetTickCount64();
+        HWND focus = GetForegroundWindow();
+        DWORD owner = 0;
+        GetWindowThreadProcessId(focus, &owner);
+        bool own = owner == GetCurrentProcessId();
+        if (!own && (focus != foreground || pid != owner)) {
+            foreground = focus;
+            pid = owner;
+            path = processPath(pid);
+            current = gameKey(path);
+            neko = Neko{};
+        }
+        RECT area = monitorArea(dialog && (own || dragging) ? dialog : foreground);
+        bool eligible =
+            !hidden && !own && focus &&
+            (config["profiles"].contains(current) || gameWindow(focus, path, area, config["games"]));
+        auto &prefs = profile(dragging ? dragProfile : (dialog && own ? selected : current));
+        Stats stats{};
+        if (demo) {
+            int fps = 120 + int(10 * sin(now / 500.0));
+            stats = {fps, 89, 1000. / fps};
+        } else {
+            capture.select(eligible ? pid : 0);
+            stats = capture.poll(now, prefs["metrics"].get<int>() & 1);
+            if (capture.stopped && !errorShown) {
+                errorShown = true;
+                openSettings();
+                return;
+            }
+            handleUpdate(now);
+        }
+        if (hidden) {
+            hud->hide();
+            return;
+        }
+        if (!dragging && stats.fps > 0) {
+            LASTINPUTINFO last{sizeof(last)};
+            bool idle = GetLastInputInfo(&last) && DWORD(now - last.dwTime) > 60000;
+            auto cat = neko.react(stats, prefs, now, idle, records[current]);
+            hud->draw(area, prefs, cat, stats, false);
+        } else if (dragging || now < ready) {
+            auto cat = Neko{}.react({120, 0, 0}, prefs, 1250, false, records[current]);
+            hud->draw(area, prefs, cat, {}, dragging, dragging ? L"Drag me" : L"Ready");
+        } else
+            hud->hide();
+    }
+
+    void combo(int id, const vector<string> &items, int index) {
+        HWND box = GetDlgItem(dialog, id);
+        ComboBox_ResetContent(box);
+        for (auto &item : items)
+            ComboBox_AddString(box, wide(item).c_str());
+        ComboBox_SetCurSel(box, index);
+    }
+
+    void refreshSettings() {
+        auto &style = profile(selected);
+        profileNames = {""};
+        vector<string> labels{"All games"};
+        for (auto &[key, entry] : config["profiles"].items()) {
+            profileNames.push_back(key);
+            labels.push_back(key);
+        }
+        combo(PROFILE, labels, indexOf(profileNames, selected));
+        EnableWindow(GetDlgItem(dialog, REMOVE_GAME), !selected.empty());
+        combo(PERSONALITY, moods, indexOf(moods, style["personality"]));
+        combo(COLOUR, tints, indexOf(tints, style["color"]));
+        combo(SIZEBOX, sizeLabels, indexOf(sizes, style["size"]));
+        combo(OPACITY, opacityLabels, indexOf(opacityLevels, style["opacity"]));
+        combo(METRICS, metricLabels, style["metrics"]);
+        CheckDlgButton(dialog, TRANSPARENT_BG, style["transparent"] ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dialog, FILTER, config["games"] ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dialog, UPDATES, config["updates"] ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dialog, NOTIFY, config["notify"] ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dialog, STARTUP, startup() ? BST_CHECKED : BST_UNCHECKED);
+        for (int i = 0; i < 4; i++)
+            SendDlgItemMessageW(dialog, HK_MOVE + i, HKM_SETHOTKEY, config["keys"][i].get<int>(), 0);
+        SetDlgItemTextW(dialog, CAPTURE_STATUS,
+                        demo ? L"Preview mode · simulated frames"
+                        : capture.denied
+                            ? L"Windows needs permission for frame capture. Enable FPS to request it."
+                        : capture.stopped ? L"Capture stopped. Restart Neko FPS to retry."
+                                          : L"Frame capture active. Drag once to place the counter.");
+        ShowWindow(GetDlgItem(dialog, RETRY), capture.denied ? SW_SHOW : SW_HIDE);
+        EnableWindow(GetDlgItem(dialog, CHECK_UPDATE), !demo && !installed);
+        InvalidateRect(GetDlgItem(dialog, PREVIEW), nullptr, FALSE);
+    }
+
+    void openSettings() {
+        if (!dialog) {
+            selected = config["profiles"].contains(current) ? current : "";
+            dialog = CreateDialogW(GetModuleHandle(nullptr), MAKEINTRESOURCE(CONFIG), nullptr, dialogProc);
+            if (!dialog)
+                throw std::runtime_error("Cannot create settings window");
+            SetWindowTextW(dialog, (L"Neko FPS   ·   " + wide(version)).c_str());
+            SendMessageW(dialog, WM_SETICON, ICON_SMALL, (LPARAM)tray.hIcon);
+            SetTimer(dialog, 1, 180, nullptr);
+        }
+        refreshSettings();
+        ShowWindow(dialog, SW_RESTORE);
+        SetForegroundWindow(dialog);
+    }
+
+    void addGame() {
+        wchar_t file[32768]{};
+        OPENFILENAMEW info{sizeof(info)};
+        info.hwndOwner = dialog;
+        info.lpstrFilter = L"Game executable\0*.exe\0\0";
+        info.lpstrFile = file;
+        info.nMaxFile = 32768;
+        info.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
+        if (!GetOpenFileNameW(&info))
+            return;
+        CharLowerBuffW(file, lstrlenW(file));
+        selected = gameKey(file);
+        if (!config["profiles"].contains(selected)) {
+            Json prefs = defaults;
+            for (auto &[key, value] : prefs.items())
+                value = config[key];
+            config["profiles"][selected] = prefs;
+        }
+        refreshSettings();
+        save();
+        message(L"Changes apply to games named " + wide(selected) + L".");
+    }
+
+    void keyEdited() {
+        vector<int> keys;
+        for (int i = 0; i < 4; i++)
+            keys.push_back(SendDlgItemMessageW(dialog, HK_MOVE + i, HKM_GETHOTKEY, 0, 0));
+        if (keys == config["keys"].get<vector<int>>())
+            return;
+        if (bindKeys(keys)) {
+            config["keys"] = keys;
+            save();
+            message(L"Shortcuts saved.");
+        } else {
+            bindKeys(config["keys"].get<vector<int>>());
+            refreshSettings();
+            message(L"Use a free shortcut with Ctrl, Alt or Shift.");
+        }
+    }
+
+    void menu() {
+        HMENU popup = CreatePopupMenu();
+        AppendMenuW(popup, MF_STRING, editPrefs, L"Settings…");
+        SetMenuDefaultItem(popup, editPrefs, FALSE);
+        AppendMenuW(popup, hidden ? 0 : MF_CHECKED, showHide, L"Show overlay");
+        AppendMenuW(popup, 0, TEST_OVERLAY, L"Test overlay");
+        AppendMenuW(popup, 0, drag, dragging ? L"Cancel drag" : L"Drag overlay");
+        AppendMenuW(popup, 0, cycleCorner, L"Next corner");
+        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        auto sub = [&](LPCWSTR label, int first, const vector<string> &items, int chosen) {
+            HMENU group = CreatePopupMenu();
+            for (int i = 0; i < (int)items.size(); i++)
+                AppendMenuW(group, i == chosen ? MF_CHECKED : 0, first + i, wide(items[i]).c_str());
+            AppendMenuW(popup, MF_POPUP, (UINT_PTR)group, label);
+        };
+        auto &prefs = profile(current);
+        sub(L"Personality", quickMood, moods, indexOf(moods, prefs["personality"]));
+        sub(L"Colour", quickTint, tints, indexOf(tints, prefs["color"]));
+        sub(L"Size", quickSize, sizeLabels, indexOf(sizes, prefs["size"]));
+        sub(L"Opacity", quickOpacity, opacityLabels, indexOf(opacityLevels, prefs["opacity"]));
+        AppendMenuW(popup, config["games"] ? MF_CHECKED : 0, FILTER, L"Games only");
+        AppendMenuW(popup, startup() ? MF_CHECKED : 0, STARTUP, L"Start with Windows");
+        AppendMenuW(popup, config["updates"] ? MF_CHECKED : 0, UPDATES, L"Automatic updates");
+        AppendMenuW(popup, installed || update.valid() || demo ? MF_GRAYED : 0, CHECK_UPDATE,
+                    installed ? L"Reopen to use the new version" : L"Check for updates");
+        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(popup, 0, quitApp, L"Quit");
+        POINT pt;
+        GetCursorPos(&pt);
+        SetForegroundWindow(window);
+        auto choice = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, window, nullptr);
+        DestroyMenu(popup);
+        if (choice)
+            action(choice);
+    }
+
+    void action(int id) {
+        auto &prefs = profile(current);
+        switch (id) {
+        case quitApp:
+            PostQuitMessage(0);
+            return;
+        case editPrefs:
+            openSettings();
+            return;
+        case drag:
+        case POSITION:
+            toggleDrag();
+            return;
+        case showHide:
+            if (dragging)
+                toggleDrag();
+            hidden = !hidden;
+            if (!hidden)
+                preview();
+            return;
+        case cycleCorner:
+            prefs["corner"] = (prefs["corner"].get<int>() + 1) % 4;
+            prefs["x"] = prefs["y"] = -1;
+            break;
+        case CHECK_UPDATE:
+            check(true);
+            return;
+        case FILTER:
+            config["games"] = !config["games"].get<bool>();
+            break;
+        case UPDATES:
+            config["updates"] = !config["updates"].get<bool>();
+            break;
+        case NOTIFY:
+            config["notify"] = !config["notify"].get<bool>();
+            break;
+        case STARTUP:
+            if (!setStartup(!startup()))
+                message(L"Windows couldn't change startup.");
+            if (dialog)
+                refreshSettings();
+            return;
+        case TEST_OVERLAY:
+            preview();
+            return;
+        default:
+            if (id >= quickMood && id < quickMood + 3)
+                prefs["personality"] = moods[id - quickMood];
+            else if (id >= quickTint && id < quickTint + 7)
+                prefs["color"] = tints[id - quickTint];
+            else if (id >= quickSize && id < quickSize + 4)
+                prefs["size"] = sizes[id - quickSize];
+            else if (id >= quickOpacity && id < quickOpacity + 4)
+                prefs["opacity"] = opacityLevels[id - quickOpacity];
+            else
+                return;
+        }
+        if (dialog)
+            refreshSettings();
+        save();
+        preview();
+    }
+
+  public:
+    bool restart = false;
+
+    INT_PTR onDialog(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        if (msg == WM_CLOSE || (msg == WM_COMMAND && (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL))) {
+            KillTimer(window, 3);
+            if (!demo)
+                keyEdited();
+            if (dragging)
+                toggleDrag();
+            DestroyWindow(hwnd);
+            dialog = nullptr;
+            return TRUE;
+        }
+        if (msg == WM_TIMER) {
+            InvalidateRect(GetDlgItem(hwnd, PREVIEW), nullptr, FALSE);
+            return TRUE;
+        }
+        if (msg == WM_DRAWITEM && wp == PREVIEW) {
+            auto item = (DRAWITEMSTRUCT *)lp;
+            auto &style = profile(selected);
+            Gdiplus::Graphics graphics(item->hDC);
+            graphics.Clear(Gdiplus::Color(255, 38, 42, 55));
+            const int rates[] = {120, 188, 268, 346, 26, 53};
+            auto now = GetTickCount64() - begin;
+            int fps = rates[(now / 2400) % 6], record = 0;
+            Stats stats{fps, int(fps * .82), 1000. / fps};
+            int h = 2 * style["size"].get<int>(), metrics = style["metrics"];
+            int w = MulDiv(136 + ((metrics & 1) ? 87 : 0) + ((metrics & 2) ? 68 : 0), h, 30);
+            float fit = std::min(1.f, (item->rcItem.right - 8.f) / w);
+            graphics.TranslateTransform((item->rcItem.right - fit * w) / 2,
+                                        (item->rcItem.bottom - fit * h) / 2);
+            graphics.ScaleTransform(fit, fit);
+            paintBadge(graphics, Neko{}.react(stats, style, now, false, record), stats, style, w, h, false);
+            int alpha = 255 * (100 - style["opacity"].get<int>()) / 100;
+            Gdiplus::SolidBrush veil(Gdiplus::Color(alpha, 38, 42, 55));
+            graphics.FillRectangle(&veil, 0, 0, w, h);
+            return TRUE;
+        }
+        if (msg != WM_COMMAND || !dialog)
+            return FALSE;
+        int id = LOWORD(wp);
+        if (id >= HK_MOVE && id <= HK_QUIT) {
+            if (HIWORD(wp) == EN_CHANGE && GetFocus() == GetDlgItem(dialog, id))
+                SetTimer(window, 3, 650, nullptr);
+            return TRUE;
+        }
+        if (id >= PROFILE && id <= METRICS) {
+            if (HIWORD(wp) != CBN_SELCHANGE)
+                return FALSE;
+            int idx = ComboBox_GetCurSel(GetDlgItem(hwnd, id));
+            if (idx < 0)
+                return TRUE;
+            auto &prefs = profile(selected);
+            switch (id) {
+            case PROFILE:
+                selected = profileNames.at(idx);
+                refreshSettings();
+                return TRUE;
+            case PERSONALITY:
+                prefs["personality"] = moods.at(idx);
+                break;
+            case COLOUR:
+                prefs["color"] = tints.at(idx);
+                break;
+            case SIZEBOX:
+                prefs["size"] = sizes.at(idx);
+                break;
+            case OPACITY:
+                prefs["opacity"] = opacityLevels.at(idx);
+                break;
+            case METRICS:
+                prefs["metrics"] = idx;
+                break;
+            }
+            save();
+            return TRUE;
+        }
+        switch (id) {
+        case TRANSPARENT_BG:
+            profile(selected)["transparent"] = IsDlgButtonChecked(dialog, id) == BST_CHECKED;
+            save();
+            break;
+        case DEFAULT_KEYS:
+            if (bindKeys(defaultKeys)) {
+                config["keys"] = defaultKeys;
+                save();
+                refreshSettings();
+            } else {
+                bindKeys(config["keys"].get<vector<int>>());
+                message(L"A default shortcut is already in use.");
+            }
+            break;
+        case ADD_GAME:
+            addGame();
+            break;
+        case REMOVE_GAME:
+            config["profiles"].erase(selected);
+            selected.clear();
+            save();
+            refreshSettings();
+            break;
+        case RETRY:
+            restart = true;
+            PostQuitMessage(0);
+            break;
+        default:
+            action(id);
+        }
+        return TRUE;
+    }
+
+    LRESULT onWindow(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+        if (msg == taskbarCreated)
+            Shell_NotifyIconW(NIM_ADD, &tray);
+        switch (msg) {
+        case WM_TIMER:
+            if (wp == 1)
+                tick();
+            if (wp == 3) {
+                KillTimer(window, 3);
+                if (dialog)
+                    keyEdited();
+            }
+            return 0;
+        case WM_HOTKEY:
+            action(int(wp));
+            return 0;
+        case trayEvent:
+            if (lp == WM_RBUTTONUP)
+                menu();
+            if (lp == WM_LBUTTONUP)
+                openSettings();
+            return 0;
+        case WM_SETCURSOR:
+            if (dragging) {
+                SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
+                return TRUE;
+            }
+            break;
+        case WM_LBUTTONDOWN:
+            if (dragging) {
+                moving = true;
+                offset = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+                SetCapture(hwnd);
+            }
+            return 0;
+        case WM_MOUSEMOVE:
+            if (moving) {
+                POINT cursor;
+                GetCursorPos(&cursor);
+                SetWindowPos(hwnd, nullptr, cursor.x - offset.x, cursor.y - offset.y, 0, 0,
+                             SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+            }
+            return 0;
+        case WM_LBUTTONUP:
+            if (moving)
+                releaseDrag();
+            return 0;
+        case WM_CAPTURECHANGED:
+            if (moving)
+                toggleDrag();
+            return 0;
+        case WM_CLOSE:
+            PostQuitMessage(0);
+            return 0;
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+
+    void run(bool previewOnly) {
+        demo = previewOnly;
+        auto module = GetModuleHandle(nullptr);
+        WNDCLASSW wc{};
+        wc.hInstance = module;
+        wc.lpszClassName = demo ? L"NekoFPSDemo" : L"NekoFPSOverlay";
+        wc.lpfnWndProc = windowProc;
+        wc.hIcon = LoadIconW(module, MAKEINTRESOURCE(APPICON));
+        RegisterClassW(&wc);
+        window = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+            wc.lpszClassName, L"Neko FPS", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, module, nullptr);
+        if (!window)
+            throw std::runtime_error("Could not create the overlay");
+        hud = std::make_unique<Hud>(window);
+        tray.cbSize = sizeof(tray);
+        tray.hWnd = window;
+        tray.uID = 1;
+        tray.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        tray.hIcon = wc.hIcon;
+        tray.uCallbackMessage = trayEvent;
+        lstrcpyW(tray.szTip, L"Neko FPS 2.0");
+        Shell_NotifyIconW(NIM_ADD, &tray);
+        if (!demo) {
+            capture.start();
+            if (!bindKeys(config["keys"].get<vector<int>>()))
+                message(L"One or more shortcuts are in use. Pick a different shortcut in Settings.");
+        } else
+            openSettings();
+        SetTimer(window, 1, 80, nullptr);
+        MSG msg;
+        while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (dialog && IsDialogMessageW(dialog, &msg))
+                continue;
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if (dialog)
+            DestroyWindow(dialog);
+        Shell_NotifyIconW(NIM_DELETE, &tray);
+        DestroyWindow(window);
+    }
+};
+
+INT_PTR CALLBACK dialogProc(HWND h, UINT m, WPARAM w, LPARAM l) { return app->onDialog(h, m, w, l); }
+LRESULT CALLBACK windowProc(HWND h, UINT m, WPARAM w, LPARAM l) { return app->onWindow(h, m, w, l); }
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int) {
+    bool demo = wstring(command) == L"--preview";
+    HANDLE mutex = CreateMutexW(nullptr, FALSE, demo ? L"Local\\NekoFPS.Preview" : L"Local\\NekoFPS.Overlay");
+    if (!mutex || GetLastError() == ERROR_ALREADY_EXISTS)
+        return 0;
+    Gdiplus::GdiplusStartupInput input;
+    ULONG_PTR token;
+    Gdiplus::GdiplusStartup(&token, &input, nullptr);
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_WIN95_CLASSES};
+    InitCommonControlsEx(&controls);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool restart = false;
+    int result = 0;
+    try {
+        styles = Json::parse(resource(STYLES));
+        App instance;
+        app = &instance;
+        instance.run(demo);
+        restart = instance.restart;
+    } catch (const std::exception &error) {
+        MessageBoxW(nullptr, wide(error.what()).c_str(), L"Neko FPS", MB_ICONERROR);
+        result = 1;
+    }
+    CloseHandle(mutex);
+    if (restart)
+        ShellExecuteW(nullptr, L"runas", executable().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    CoUninitialize();
+    Gdiplus::GdiplusShutdown(token);
+    return result;
+}

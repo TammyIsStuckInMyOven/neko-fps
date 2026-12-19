@@ -1,57 +1,93 @@
-﻿param([switch]$Release, [string]$PublisherThumbprint)
-$ErrorActionPreference = "Stop"
+﻿param(
+    [switch]$Release,
+    [string]$PublisherThumbprint,
+    [ValidateSet("x64","arm64","both")][string]$Architecture="both"
+)
+$ErrorActionPreference="Stop"
 Set-Location -LiteralPath $PSScriptRoot
-$python = ".\.venv\Scripts\python.exe"
-if (-not (Test-Path -LiteralPath $python)) {
-    python -m venv .venv
-    if ($LASTEXITCODE) { throw "Python environment creation failed" }
-}
-& $python -m pip install --disable-pip-version-check pyinstaller==6.22.3 pystray==0.19.5 pillow==13.0.0 cryptography==51.0.1
-if ($LASTEXITCODE) { throw "Installing build dependencies failed" }
-if (-not (Test-Path -LiteralPath PresentMon.exe)) {
-    $url = "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe"
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile PresentMon.exe
-}
-$expected = "809C339627136CB618B1C702A330045614D90BED42A9A4C74F0D817D8142845A"
-if ((Get-FileHash PresentMon.exe).Hash -ne $expected) { throw "Check the PresentMon 2.6.1 x64 download." }
+$version="2.0.0"
+New-Item -ItemType Directory -Force build, dist | Out-Null
 
-New-Item -ItemType Directory -Force build | Out-Null
-& $python -c "import runpy; runpy.run_path('neko_fps.pyw')['tray_image']().save('build/neko.ico')"
-if ($LASTEXITCODE) { throw "Creating the app icon failed" }
-& $python -m PyInstaller --onefile --windowed --noconfirm --name "Neko FPS" --icon build/neko.ico --add-binary "PresentMon.exe;." --add-data "styles.json;." --add-data "release-cert.pem;." neko_fps.pyw
-if ($LASTEXITCODE) { throw "Packaging Neko FPS failed" }
-if ($Release) {
-    $public = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path 'release-cert.pem').Path)
-    $key = Get-Item -LiteralPath "Cert:\CurrentUser\My\$($public.Thumbprint)"
-    if (-not $PublisherThumbprint) { $PublisherThumbprint = $key.Thumbprint }
-    $publisher = Get-Item -LiteralPath "Cert:\CurrentUser\My\$PublisherThumbprint"
-    if (-not $publisher.HasPrivateKey -or $publisher.NotAfter -lt (Get-Date)) {
-        throw "A current signing certificate with its private key is required."
+function Get-PinnedFile([string]$Url, [string]$File, [string]$Digest) {
+    if (-not (Test-Path -LiteralPath $File)) {
+        curl.exe -fsSL --retry 3 $Url -o $File
+        if ($LASTEXITCODE) { throw "Download failed for $File" }
     }
-    $signature = Set-AuthenticodeSignature -FilePath "dist/Neko FPS.exe" -Certificate $publisher -HashAlgorithm SHA256
-    $localSignature = $publisher.Thumbprint -eq $public.Thumbprint -and $signature.Status -eq "UnknownError" -and $signature.StatusMessage -match "root certificate which is not trusted"
-    if ($signature.SignerCertificate.Thumbprint -ne $publisher.Thumbprint -or
-        ($signature.Status -ne "Valid" -and -not $localSignature)) {
-        throw "Windows signing failed. $($signature.StatusMessage)"
-    }
-    Write-Host $signature.StatusMessage
+    if ((Get-FileHash -LiteralPath $File).Hash -ne $Digest) { throw "Checksum mismatch for $File" }
 }
-& $python package_windows.py
-if ($LASTEXITCODE) { throw "Creating the portable ZIP failed" }
+$compiler="llvm-mingw-20261215-ucrt-x86_64"
+Get-PinnedFile "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$compiler.zip" "build/compiler.zip" "3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797"
+if (-not (Test-Path "build/$compiler/bin/clang++.exe")) {
+    tar.exe -xf build/compiler.zip -C build
+    if ($LASTEXITCODE) { throw "Compiler extraction failed" }
+}
+$tools=(Resolve-Path "build/$compiler/bin").Path
+Get-PinnedFile "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe" "PresentMon.exe" "809C339627136CB618B1C702A330045614D90BED42A9A4C74F0D817D8142845A"
+Get-PinnedFile "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp" "build/json.hpp" "AAF127C04CB31C406E5B04A63F1AE89369FCCDE6D8FA7CDDA1ED4F32DFC5DE63"
+Get-PinnedFile "https://raw.githubusercontent.com/nlohmann/json/v3.12.0/LICENSE.MIT" "build/json-license.txt" "46A65CFFD1EA955132D95A8DD921640714A8D6B537D2E4E482D31145AE95B603"
+Get-PinnedFile "https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.6.1/LICENSE.txt" "build/PresentMon.txt" "4c949341b1893c8c6ad82f7fb4eedf622cd1fd9c22a9af8f19b2dac19d1947b6"
+Get-PinnedFile "https://raw.githubusercontent.com/GameTechDev/PresentMon/v2.6.1/THIRD_PARTY.txt" "build/PresentMon-third-party.txt" "e039937f1a2fc2eb8f24a25b4229551a5a8056026d2da878507e20269eb56267"
+
 if ($Release) {
-    $version = & $python -c "from updates import VERSION; print(VERSION)"
-    if ($LASTEXITCODE) { throw "Could not read version" }
-    $zip = Get-Item "dist/Neko-FPS-Windows-x64.zip"
-    if ($zip.Length -gt 25MB) { throw "Release exceeds the download size limit" }
-    $digest = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    $message = [Text.Encoding]::ASCII.GetBytes("NekoFPS|windows-x64|$version|$digest")
-    $rsa = [Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($key)
+    $public=[Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path 'release-cert.pem').Path)
+    $key=Get-Item -LiteralPath "Cert:\CurrentUser\My\$($public.Thumbprint)"
+    if (-not $PublisherThumbprint) { $PublisherThumbprint=$key.Thumbprint }
+    $publisher=Get-Item -LiteralPath "Cert:\CurrentUser\My\$PublisherThumbprint"
+    if (-not $publisher.HasPrivateKey -or $publisher.NotAfter -lt (Get-Date)) { throw "Missing current publisher identity" }
+}
+
+function Write-ReleaseManifest($File,$Kind,$Name) {
+    $digest=(Get-FileHash -LiteralPath $File).Hash.ToLowerInvariant()
+    $message=[Text.Encoding]::ASCII.GetBytes("NekoFPS|$Kind|$version|$digest")
+    $rsa=[Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($key)
     try {
-        $signed = $rsa.SignData($message, [Security.Cryptography.HashAlgorithmName]::SHA256,
-            [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $signed=$rsa.SignData($message,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
     } finally {
         $rsa.Dispose()
     }
     [ordered]@{version=$version; sha256=$digest; signature=[Convert]::ToBase64String($signed)} |
-        ConvertTo-Json | Set-Content -Encoding ASCII "dist/latest.json"
+        ConvertTo-Json | Set-Content -Encoding ASCII "dist/$Name.json"
+}
+
+foreach ($arch in @("x64","arm64")) {
+    if ($Architecture -ne "both" -and $Architecture -ne $arch) { continue }
+    $target=if ($arch -eq "x64") { "x86_64" } else { "aarch64" }
+    $folder="build/package-$arch"
+    $exe="$folder/Neko FPS.exe"
+    $zip="dist/Neko-FPS-Windows-$arch.zip"
+    New-Item -ItemType Directory -Force "$folder/notices" | Out-Null
+    & "$tools/$target-w64-mingw32-windres.exe" -I . native/app.rc -O coff -o "build/app-$arch.o"
+    if ($LASTEXITCODE) { throw "Resource build failed" }
+    & "$tools/$target-w64-mingw32-clang++.exe" -std=c++20 -O2 -static -s -municode -mwindows -DUNICODE -D_UNICODE -Ibuild -Wall -Wno-missing-field-initializers native/main.cpp "build/app-$arch.o" -lgdiplus -lcomctl32 -lcomdlg32 -lwinhttp -lcrypt32 -lbcrypt -lole32 -luuid -o $exe
+    if ($LASTEXITCODE) { throw "Compilation failed for $arch" }
+    if ((Get-Item $exe).VersionInfo.ProductVersion -ne $version) { throw "Resource version mismatch" }
+    if ($Release) {
+        $signature=Set-AuthenticodeSignature -FilePath $exe -Certificate $publisher -HashAlgorithm SHA256
+        $local=$publisher.Thumbprint -eq $public.Thumbprint -and $signature.StatusMessage -match "root certificate which is not trusted"
+        if ($signature.SignerCertificate.Thumbprint -ne $publisher.Thumbprint -or ($signature.Status -ne "Valid" -and -not $local)) {
+            throw $signature.StatusMessage
+        }
+        Write-Host $signature.StatusMessage
+    }
+    Copy-Item -LiteralPath "LICENSE","Quick start.txt" -Destination $folder
+    Copy-Item -LiteralPath "build/PresentMon.txt","build/PresentMon-third-party.txt","build/json-license.txt" -Destination "$folder/notices"
+    Copy-Item -LiteralPath "build/$compiler/LICENSE.TXT" -Destination "$folder/notices/llvm.txt"
+    Compress-Archive -LiteralPath $exe,"$folder/Quick start.txt","$folder/LICENSE","$folder/notices" -DestinationPath $zip -Force
+    Copy-Item -LiteralPath $exe -Destination "dist/Neko-FPS-$arch.exe"
+    if ($Release) {
+        Write-ReleaseManifest $exe "native-$arch" "latest-$arch"
+        $name=if ($arch -eq "x64") {"latest"} else {"latest-zip-arm64"}
+        Write-ReleaseManifest $zip "windows-$arch" $name
+    }
+    Write-Host "Built $zip"
+}
+if ($Architecture -ne "arm64") {
+    & "$tools/x86_64-w64-mingw32-clang++.exe" -std=c++20 -static -DUNICODE -D_UNICODE -Ibuild native/tests.cpp build/app-x64.o -lwinhttp -lcrypt32 -lbcrypt -lole32 -luuid -o build/tests.exe
+    if ($LASTEXITCODE) { throw "Test compilation failed" }
+    if ($Release) {
+        & ./build/tests.exe dist/latest-x64.json dist/Neko-FPS-x64.exe
+    } else {
+        & ./build/tests.exe
+    }
+    if ($LASTEXITCODE) { throw "Tests failed" }
 }

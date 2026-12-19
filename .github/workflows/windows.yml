@@ -1,0 +1,30 @@
+﻿name: Windows builds
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compile x64 and ARM64 and run the native tests
+        shell: powershell
+        run: ./build.ps1
+      - name: Upload unsigned packages for review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: neko-fps-windows
+          path: |
+            dist/Neko-FPS-Windows-*.zip
+            dist/Neko-FPS-*.exe
+          if-no-files-found: error
