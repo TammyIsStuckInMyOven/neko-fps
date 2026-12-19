@@ -1,3 +1,9 @@
 @echo off
-set "NEKO_FPS_APP=%~dp0neko_fps.pyw"
-powershell.exe -NoProfile -Command "$quoted = [char]34 + $env:NEKO_FPS_APP + [char]34; Start-Process -FilePath 'C:\Python314\pythonw.exe' -Verb RunAs -ArgumentList $quoted"
+if exist "%~dp0dist\Neko FPS.exe" (
+    start "" "%~dp0dist\Neko FPS.exe"
+) else if exist "%~dp0.venv\Scripts\pythonw.exe" (
+    start "" "%~dp0.venv\Scripts\pythonw.exe" "%~dp0neko_fps.pyw"
+) else (
+    echo Run build.ps1 first to set up Neko FPS.
+    pause
+)
