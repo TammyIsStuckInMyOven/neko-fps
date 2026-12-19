@@ -15,15 +15,18 @@ from PIL import Image, ImageDraw
 from pystray import Icon, Menu, MenuItem
 
 from hud import Overlay
-from overlay import FrameRates, Neko
+from overlay import COLORS, PERSONALITIES, FrameRates, Neko, reaction
+import updates
 
 
 ROOT = Path(__file__).resolve().parent
 SETTINGS = Path(os.environ["LOCALAPPDATA"]) / "NekoFPS" / "settings.json"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 OPTIONS = {"corner": (0, 1, 2, 3), "size": (12, 15, 19, 24),
-           "opacity": (60, 75, 90, 100), "games": (True, False)}
-DEFAULTS = {"corner": 0, "size": 15, "opacity": 90, "games": True}
+           "opacity": (60, 75, 90, 100), "games": (True, False),
+           "personality": tuple(PERSONALITIES), "color": tuple(COLORS), "updates": (True, False)}
+DEFAULTS = {"corner": 0, "size": 15, "opacity": 90, "games": True,
+            "personality": "Classic", "color": "Adaptive", "updates": True}
 DESKTOP = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 IGNORED = {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "discord",
            "discordptb", "discordcanary", "steam", "steamwebhelper", "explorer",
@@ -127,14 +130,17 @@ def tray_image():
 class Counter:
     def __init__(self):
         self.settings = load_settings()
-        self.neko = Neko()
+        self.neko = self.new_neko()
+        self.checking = False
+        self.installed = None
+        self.next_check = time.monotonic() + 5
         self.rates = FrameRates()
         self.foreground = None
         self.hidden = False
         self.hotkeys = {}
         self.actions = queue.SimpleQueue()
         self.window = Overlay()
-        self.tray = Icon("NekoFPS", tray_image(), "Neko FPS", self.menu())
+        self.tray = Icon("NekoFPS", tray_image(), f"Neko FPS {updates.VERSION}", self.menu())
         self.command = [str(ROOT / "PresentMon.exe"), "--session_name", "NekoFPS-" + uuid.uuid4().hex]
         self.capture = subprocess.Popen(
             self.command + ["--output_stdout", "--v1_metrics", "--no_console_stats",
@@ -146,6 +152,43 @@ class Counter:
         self.capture_failed = False
         self.ready_from = time.monotonic() + 0.6
         self.tray.run_detached()
+
+    def new_neko(self):
+        return Neko(self.settings["personality"], self.settings["color"])
+
+    def check_release(self, manual=False):
+        if self.checking or self.installed or not getattr(sys, "frozen", False):
+            return
+        self.checking = True
+        self.next_check = time.monotonic() + 86400
+
+        def download():
+            try:
+                release = updates.check_for_update()
+            except Exception:
+                # A network or signature failure must never stop frame capture.
+                self.actions.put(("check_failed", manual))
+            else:
+                self.actions.put(("checked", (manual, release)))
+
+        threading.Thread(target=download, daemon=True).start()
+
+    def finish_check(self, manual, release):
+        self.checking = False
+        if not manual and not self.settings["updates"]:
+            return
+        if not release:
+            if manual:
+                self.tray.notify("You're up to date.")
+            return
+        version, executable = release
+        try:
+            updates.install(Path(sys.executable), executable)
+        except OSError:
+            self.tray.notify("Could not replace the app. Download the ZIP at abdulla.one/neko.")
+            return
+        self.installed = version
+        self.tray.notify(f"Version {version} is installed. Reopen Neko FPS to use it.")
 
     def menu(self):
         def action(name, value=None):
@@ -163,14 +206,28 @@ class Counter:
             MenuItem("Show overlay    Ctrl+Alt+F8", action("toggle"),
                      checked=lambda item: not self.hidden, default=True),
             MenuItem("Test overlay", action("preview")),
+            MenuItem("Personality", choices("personality", PERSONALITIES)),
+            MenuItem("Colour", choices("color", COLORS)),
             MenuItem("Games only", action("games"), checked=lambda item: self.settings["games"]),
             MenuItem("Corner    Ctrl+Alt+F7", choices("corner", ["Top right", "Bottom right",
                                                                  "Bottom left", "Top left"])),
             MenuItem("Size", choices("size", ["Small", "Medium", "Large", "Extra large"])),
             MenuItem("Opacity", choices("opacity", ["60%", "75%", "90%", "100%"])),
             MenuItem("Start with Windows", action("startup"), checked=lambda item: startup_enabled()),
+            MenuItem("Automatic updates", action("updates"), checked=lambda item: self.settings["updates"],
+                     visible=bool(getattr(sys, "frozen", False))),
+            MenuItem(lambda item: self.update_label(), action("check"),
+                     enabled=lambda item: not self.checking and not self.installed,
+                     visible=bool(getattr(sys, "frozen", False))),
             Menu.SEPARATOR,
             MenuItem("Quit    Ctrl+Alt+F9", action("quit")))
+
+    def update_label(self):
+        if self.installed:
+            return f"Reopen for v{self.installed}"
+        if self.checking:
+            return "Checking for updates..."
+        return f"Check for updates (v{updates.VERSION})"
 
     def handle_actions(self):
         modifiers = user.GetAsyncKeyState(0x11) & user.GetAsyncKeyState(0x12) & 0x8000
@@ -191,12 +248,25 @@ class Counter:
                     self.ready_from = time.monotonic()
                 elif name == "startup":
                     toggle_startup()
+                elif name == "check":
+                    self.check_release(manual=True)
+                elif name == "checked":
+                    self.finish_check(*value)
+                elif name == "check_failed":
+                    self.checking = False
+                    if value:
+                        self.tray.notify("Could not download or verify the release. Try again later.")
                 else:
-                    if name == "games":
-                        value = not self.settings["games"]
+                    if name in ("games", "updates"):
+                        value = not self.settings[name]
                     if name == "corner" and value is None:
                         value = (self.settings["corner"] + 1) % 4
                     self.settings[name] = value
+                    if name in ("personality", "color"):
+                        self.neko = self.new_neko()
+                        self.ready_from = time.monotonic()
+                    if name == "updates" and value:
+                        self.next_check = 0
                     SETTINGS.parent.mkdir(parents=True, exist_ok=True)
                     temp = SETTINGS.with_suffix(".tmp")
                     temp.write_text(json.dumps(self.settings))
@@ -218,7 +288,7 @@ class Counter:
         user.GetWindowThreadProcessId(hwnd, ct.byref(pid))
         if self.foreground != (hwnd, pid.value):
             self.foreground = (hwnd, pid.value)
-            self.neko = Neko()
+            self.neko = self.new_neko()
             self.path = process_path(pid.value)
             name = ct.create_unicode_buffer(256)
             user.GetClassNameW(hwnd, name, len(name))
@@ -231,11 +301,16 @@ class Counter:
         self.rates.select(pid.value if eligible else None)
         fps = self.rates.rate()
         now = time.monotonic()
+        if (getattr(sys, "frozen", False) and self.settings["updates"]
+                and now >= self.next_check and not self.installed):
+            self.check_release()
+            self.tray.update_menu()
         if fps is not None:
             face, color = self.neko.expression(fps, now)
             self.window.draw(info.bounds, self.settings, face, color, fps)
         elif on_screen and 0 <= now - self.ready_from < 3:
-            self.window.draw(info.bounds, self.settings, "(=^ω^=)", "#abebce", None)
+            face, color = reaction(60, self.settings["personality"], self.settings["color"])
+            self.window.draw(info.bounds, self.settings, face, color, None)
         else:
             self.window.hide()
         return True

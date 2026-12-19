@@ -9,7 +9,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 def add_notices(archive):
     archive.write(Path(sys.base_prefix) / "LICENSE.txt", "notices/Python.txt")
-    for package in ("pillow", "pystray", "six", "pyinstaller"):
+    for package in ("pillow", "pystray", "six", "pyinstaller", "cryptography", "cffi", "pycparser"):
         dist = distribution(package)
         for path in dist.files:
             if ".dist-info" in str(path) and path.name.startswith(("LICENSE", "COPYING")):

@@ -1,21 +1,20 @@
-﻿from collections import deque
+from bisect import bisect_left
+import json
+from pathlib import Path
+from collections import deque
 import csv
 import threading
 import time
 
 
-REACTIONS = (
-    (30, "(=×ω×=)", "#aab6cb"),
-    (59, "(=•ω•=)", "#f0bf79"),
-    (143, "(=^ω^=)", "#b5e0b7"),
-    (239, "(=✧ω✧=)", "#8cddeb"),
-    (319, "(=≧ω≦=)", "#c6aaff"),
-    (float("inf"), "(=★ω★=)", "#ffd563"),
-)
+STYLES = json.loads(Path(__file__).with_name("styles.json").read_text(encoding="utf-8-sig"))
+PERSONALITIES = STYLES["personalities"]
+COLORS = STYLES["colors"]
 
 
-def reaction(fps):
-    return next((face, color) for ceiling, face, color in REACTIONS if fps <= ceiling)
+def reaction(fps, personality="Classic", color="Adaptive"):
+    band = bisect_left(STYLES["cutoffs"], fps)
+    return PERSONALITIES[personality][band], COLORS[color] or STYLES["adaptive"][band]
 
 
 def blend(start, target, fraction):
@@ -28,14 +27,16 @@ def blend(start, target, fraction):
 
 
 class Neko:
-    def __init__(self):
+    def __init__(self, personality="Classic", color="Adaptive"):
+        self.personality = personality
+        self.tint = color
         self.current = self.candidate = None
         self.since = self.transition = self.shocked_until = 0
         self.color = self.previous_color = "#ffffff"
         self.history = deque()
 
     def expression(self, fps, now):
-        candidate = reaction(fps)
+        candidate = reaction(fps, self.personality, self.tint)
         if self.current is None:
             self.current = self.candidate = candidate
             self.color = self.previous_color = candidate[1]
@@ -60,11 +61,11 @@ class Neko:
         face, target = self.current
         self.color = blend(self.previous_color, target, min(1, (now - self.transition) / 0.4))
         if now < self.shocked_until:
-            return "(=ﾟДﾟ=)", "#ffabb9"
-        if self.current == REACTIONS[-1]:
-            if now % 1.6 < 0.32:
-                return "(=✧ω✧=)", "#fff1a3"
-        elif now % 5 < 0.16:
+            return "(=ﾟДﾟ=)", COLORS[self.tint] or "#ffabb9"
+        if self.current[0] == PERSONALITIES[self.personality][-1] and now % 1.6 < 0.32:
+            return PERSONALITIES[self.personality][-2], COLORS[self.tint] or "#fff1a3"
+        blink = {"Classic": 0.16, "Sleepy": 0.65, "Chaos": 0.10}
+        if now % 5 < blink[self.personality]:
             face = "(=-ω-=)"
         return face, self.color
 

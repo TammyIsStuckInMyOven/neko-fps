@@ -10,6 +10,18 @@ Right-click the cat near the clock to test the overlay, choose a corner,
 adjust size and opacity, or turn on Start with Windows. Check the hidden
 icons arrow if you don't see it.
 
+Choose Personality for Classic, Sleepy or Chaos. Choose Colour to keep a
+single colour or let Adaptive change it with your frame rate.
+
+Neko FPS checks abdulla.one for updates on launch and once a day while
+running. It verifies the release signature and ZIP checksum, then updates
+the executable for your next launch. Turn off Automatic updates in the tray
+to check manually.
+
+This build uses a self-signed Windows certificate. Windows may show an
+unknown publisher warning. Download it directly from https://abdulla.one/neko/
+and check the ZIP's SHA-256 against the value on the download page.
+
 Ctrl + Alt + F7    Move to the next corner
 Ctrl + Alt + F8    Hide or show the overlay
 Ctrl + Alt + F9    Quit Neko FPS
