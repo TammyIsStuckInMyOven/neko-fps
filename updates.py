@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import tempfile
 import time
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
 from cryptography import x509
@@ -17,14 +17,15 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 ORIGIN = "https://abdulla.one/neko/"
 ARCHIVE = "Neko-FPS-Windows-x64.zip"
 LIMIT = 25 * 1024 * 1024
 
 
 def fetch(name, limit):
-    with urlopen(ORIGIN + name, timeout=15) as response:
+    request = Request(ORIGIN + name, headers={"User-Agent": f"NekoFPS-Updater/{VERSION} (Windows x64)"})
+    with urlopen(request, timeout=15) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
         raise ValueError("Oversized download")
