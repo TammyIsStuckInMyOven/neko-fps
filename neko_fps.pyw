@@ -1,4 +1,4 @@
-﻿import ctypes as ct
+import ctypes as ct
 from ctypes import wintypes as wt
 import json
 import os
@@ -8,20 +8,19 @@ import subprocess
 import sys
 import threading
 import time
-import tkinter as tk
 import uuid
 import winreg
 
 from PIL import Image, ImageDraw
 from pystray import Icon, Menu, MenuItem
 
+from hud import Overlay
 from overlay import FrameRates, Neko
 
 
 ROOT = Path(__file__).resolve().parent
 SETTINGS = Path(os.environ["LOCALAPPDATA"]) / "NekoFPS" / "settings.json"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-TRANSPARENT = "#010203"
 OPTIONS = {"corner": (0, 1, 2, 3), "size": (12, 15, 19, 24),
            "opacity": (60, 75, 90, 100), "games": (True, False)}
 DEFAULTS = {"corner": 0, "size": 15, "opacity": 90, "games": True}
@@ -40,15 +39,10 @@ kernel = ct.windll.kernel32
 user.GetForegroundWindow.restype = wt.HWND
 user.GetWindowThreadProcessId.argtypes = (wt.HWND, ct.POINTER(wt.DWORD))
 user.GetClassNameW.argtypes = (wt.HWND, wt.LPWSTR, ct.c_int)
-user.GetParent.argtypes = (wt.HWND,)
-user.GetParent.restype = wt.HWND
 user.GetWindowRect.argtypes = (wt.HWND, ct.POINTER(wt.RECT))
 user.MonitorFromWindow.argtypes = (wt.HWND, wt.DWORD)
 user.MonitorFromWindow.restype = wt.HANDLE
 user.GetMonitorInfoW.argtypes = (wt.HANDLE, ct.POINTER(MonitorInfo))
-user.SetWindowPos.argtypes = (wt.HWND, wt.HWND, ct.c_int, ct.c_int, ct.c_int, ct.c_int, wt.UINT)
-user.GetWindowLongW.argtypes = (wt.HWND, ct.c_int)
-user.SetWindowLongW.argtypes = (wt.HWND, ct.c_int, ct.c_long)
 kernel.OpenProcess.restype = wt.HANDLE
 kernel.QueryFullProcessImageNameW.argtypes = (wt.HANDLE, wt.DWORD, wt.LPWSTR, ct.POINTER(wt.DWORD))
 kernel.CloseHandle.argtypes = (wt.HANDLE,)
@@ -139,19 +133,7 @@ class Counter:
         self.hidden = False
         self.hotkeys = {}
         self.actions = queue.SimpleQueue()
-        self.window = tk.Tk()
-        self.window.withdraw()
-        self.window.overrideredirect(True)
-        self.window.attributes("-topmost", True, "-transparentcolor", TRANSPARENT)
-        self.canvas = tk.Canvas(self.window, bg=TRANSPARENT, highlightthickness=0)
-        self.canvas.pack()
-        self.resize()
-        self.window.update_idletasks()
-        self.hwnd = user.GetParent(self.window.winfo_id()) or self.window.winfo_id()
-        # Transparent to mouse clicks, hidden from Alt+Tab, never activate on show.
-        style = user.GetWindowLongW(self.hwnd, -20)
-        user.SetWindowLongW(self.hwnd, -20, style | 0x20 | 0x80 | 0x08000000)
-        self.window.protocol("WM_DELETE_WINDOW", self.close)
+        self.window = Overlay()
         self.tray = Icon("NekoFPS", tray_image(), "Neko FPS", self.menu())
         self.command = [str(ROOT / "PresentMon.exe"), "--session_name", "NekoFPS-" + uuid.uuid4().hex]
         self.capture = subprocess.Popen(
@@ -161,6 +143,7 @@ class Counter:
             encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
         self.reader = threading.Thread(target=self.rates.read, args=(self.capture.stdout,), daemon=True)
         self.reader.start()
+        self.capture_failed = False
         self.tray.run_detached()
 
     def menu(self):
@@ -187,33 +170,6 @@ class Counter:
             Menu.SEPARATOR,
             MenuItem("Quit    Ctrl+Alt+F9", action("quit")))
 
-    def resize(self):
-        size = self.settings["size"]
-        self.width, self.height = size * 15, size * 2 + 8
-        self.window.attributes("-alpha", self.settings["opacity"] / 100)
-        self.canvas.configure(width=self.width, height=self.height)
-        self.canvas.delete("all")
-        self.text_items = []
-        for x, anchor in [(size * 4, "center"), (self.width - 5, "e")]:
-            pair = []
-            for offset in (2, 0):
-                pair.append(self.canvas.create_text(
-                    x + offset, self.height // 2 + offset, anchor=anchor,
-                    font=("Consolas", -round(size * 1.33), "bold"), fill="#101014"))
-            self.text_items.append(pair)
-
-    def draw(self, bounds, fps):
-        face, color = self.neko.expression(fps, time.monotonic())
-        for (shadow, main), text in zip(self.text_items, (face, f"{fps:4} FPS")):
-            self.canvas.itemconfigure(shadow, text=text)
-            self.canvas.itemconfigure(main, text=text, fill=color)
-        corner = self.settings["corner"]
-        x = bounds.right - self.width - 16 if corner in (0, 1) else bounds.left + 16
-        y = bounds.bottom - self.height - 16 if corner in (1, 2) else bounds.top + 16
-        if self.window.state() == "withdrawn":
-            self.window.deiconify()
-        user.SetWindowPos(self.hwnd, None, x, y, self.width, self.height, 0x14)
-
     def handle_actions(self):
         modifiers = user.GetAsyncKeyState(0x11) & user.GetAsyncKeyState(0x12) & 0x8000
         for key, name in ((0x76, "corner"), (0x77, "toggle"), (0x78, "quit")):
@@ -236,7 +192,6 @@ class Counter:
                     if name == "corner" and value is None:
                         value = (self.settings["corner"] + 1) % 4
                     self.settings[name] = value
-                    self.resize()
                     SETTINGS.parent.mkdir(parents=True, exist_ok=True)
                     temp = SETTINGS.with_suffix(".tmp")
                     temp.write_text(json.dumps(self.settings))
@@ -248,17 +203,11 @@ class Counter:
 
     def update(self):
         if not self.handle_actions():
-            self.close()
-            return
+            return False
         if self.capture.poll() is not None:
+            self.capture_failed = True
             self.reader.join(timeout=1)
-            self.close()
-            if "access denied" in self.rates.error.lower() and not ct.windll.shell32.IsUserAnAdmin():
-                kernel.CloseHandle(mutex)
-                elevate()
-            else:
-                user.MessageBoxW(None, self.rates.error or "Frame capture stopped.", "Neko FPS", 0x10)
-            return
+            return False
         hwnd = user.GetForegroundWindow()
         pid = wt.DWORD()
         user.GetWindowThreadProcessId(hwnd, ct.byref(pid))
@@ -277,15 +226,26 @@ class Counter:
         self.rates.select(pid.value if eligible else None)
         fps = self.rates.rate()
         if fps is None:
-            if self.window.state() != "withdrawn":
-                self.window.withdraw()
+            self.window.hide()
         else:
-            self.draw(info.bounds, fps)
-        self.window.after(80, self.update)
+            face, color = self.neko.expression(fps, time.monotonic())
+            self.window.draw(info.bounds, self.settings, face, color, fps)
+        return True
+
+    def run(self):
+        message = wt.MSG()
+        try:
+            while self.update():
+                while user.PeekMessageW(ct.byref(message), None, 0, 0, 1):
+                    user.TranslateMessage(ct.byref(message))
+                    user.DispatchMessageW(ct.byref(message))
+                time.sleep(0.08)
+        finally:
+            self.close()
 
     def close(self):
         self.tray.stop()
-        self.window.destroy()
+        self.window.close()
         if self.capture.poll() is None:
             try:
                 subprocess.run(self.command + ["--terminate_existing_session"],
@@ -313,6 +273,12 @@ if __name__ == "__main__":
     mutex = kernel.CreateMutexW(None, False, "Local\\NekoFPS.Overlay")
     if not mutex or kernel.GetLastError() == 183:
         sys.exit()
+    user.SetProcessDPIAware()
     app = Counter()
-    app.window.after(100, app.update)
-    app.window.mainloop()
+    app.run()
+    kernel.CloseHandle(mutex)
+    if app.capture_failed:
+        if "access denied" in app.rates.error.lower() and not ct.windll.shell32.IsUserAnAdmin():
+            elevate()
+        else:
+            user.MessageBoxW(None, app.rates.error or "Frame capture stopped.", "Neko FPS", 0x10)
