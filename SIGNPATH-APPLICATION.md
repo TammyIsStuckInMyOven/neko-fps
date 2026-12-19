@@ -26,9 +26,3 @@ The repository README publishes this required attribution: “Free code signing 
 
 Neko FPS does not upload game names, frame rates, or profiles. The app makes HTTPS requests to `abdulla.one` to check for updates; those requests disclose the user's IP address and requested architecture to the hosting provider. Users can disable automatic update checks. See the public [privacy statement](https://github.com/TammyIsStuckInMyOven/neko-fps#privacy) and [project page](https://abdulla.one/neko/).
 
-## Before submitting
-
-1. Make sure MFA is enabled on the GitHub account and the SignPath account.
-2. Open the SignPath Foundation application and provide the maintainer's contact information directly.
-3. Accept SignPath's terms and submit this project information.
-4. If approved, configure the provided SignPath workflow and replace self-signed release binaries with binaries signed through SignPath. Do not claim trusted publisher signing until that first signed release is published.
