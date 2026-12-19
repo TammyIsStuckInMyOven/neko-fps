@@ -1,6 +1,4 @@
-# SignPath Foundation application packet
 
-Copy the project details below into the SignPath Foundation application. The maintainer must submit the form, complete MFA, provide contact details directly to SignPath, and accept SignPath's terms.
 
 ## Project details
 
