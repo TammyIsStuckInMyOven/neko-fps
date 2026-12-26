@@ -1,0 +1,24 @@
+#pragma once
+
+#define SETUP_ICON 101
+#define DLG_SETUP 102
+
+#define PAY_APP 201
+#define PAY_SVC 202
+#define PAY_PM 203
+#define PAY_LICENSE 204
+#define PAY_QUICKSTART 205
+#define PAY_NOTICE_PM 206
+#define PAY_NOTICE_PM3 207
+#define PAY_NOTICE_JSON 208
+#define PAY_NOTICE_LLVM 209
+
+#define CTL_ICON 301
+#define CTL_HEADING 302
+#define CTL_DESC 303
+#define CTL_PATH 304
+#define CTL_STARTUP 305
+#define CTL_LAUNCH 306
+#define CTL_STATUS 307
+#define BTN_INSTALL 308
+#define BTN_UNINSTALL 309

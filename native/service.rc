@@ -1,0 +1,26 @@
+#pragma code_page(65001)
+#include <windows.h>
+
+1 VERSIONINFO
+ FILEVERSION 2,1,0,0
+ PRODUCTVERSION 2,1,0,0
+ FILEOS 0x40004
+ FILETYPE 1
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904B0"
+  BEGIN
+   VALUE "FileDescription","Neko FPS Capture Service"
+   VALUE "FileVersion","2.1.0"
+   VALUE "InternalName","NekoFPSService"
+   VALUE "OriginalFilename","NekoFPSService.exe"
+   VALUE "ProductName","Neko FPS"
+   VALUE "ProductVersion","2.1.0"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation",0x409,1200
+ END
+END

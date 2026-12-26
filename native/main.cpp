@@ -186,8 +186,9 @@ bool setStartupTask(bool enabled, HRESULT *errOut = nullptr) {
 bool startup() { return hasStartupTask() || hasRunKey(); }
 
 void syncStartupOnLaunch(const wstring &flag) {
+    bool svc = serviceInstalled();
     if (flag == L"--enable-startup") {
-        if (isElevated())
+        if (!svc && isElevated())
             setStartupTask(true);
         else
             setRunKey(true);
@@ -196,6 +197,15 @@ void syncStartupOnLaunch(const wstring &flag) {
     if (flag == L"--disable-startup") {
         setRunKey(false);
         setStartupTask(false);
+        return;
+    }
+    if (svc) {
+        wstring existing;
+        if (hasRunKey(&existing)) {
+            wstring desired = L"\"" + executable().wstring() + L"\"";
+            if (_wcsicmp(existing.c_str(), desired.c_str()) != 0)
+                setRunKey(true);
+        }
         return;
     }
     if (isElevated()) {
@@ -493,9 +503,15 @@ class App {
                         demo ? L"Preview mode · simulated frames"
                         : capture.denied
                             ? L"Windows needs permission for frame capture. Click Enable FPS once."
-                        : capture.stopped ? L"Capture stopped. Click Enable FPS or restart to retry."
-                                          : L"Frame capture active. Drag once to place the counter.");
-        ShowWindow(GetDlgItem(dialog, RETRY), capture.denied || capture.stopped ? SW_SHOW : SW_HIDE);
+                        : capture.stopped
+                            ? (capture.usingService
+                                   ? L"Capture service is not running. Reopen Neko FPS or run the installer."
+                                   : L"Capture stopped. Click Enable FPS or restart to retry.")
+                        : capture.usingService
+                            ? L"Frame capture active (service). Drag once to place the counter."
+                            : L"Frame capture active. Drag once to place the counter.");
+        ShowWindow(GetDlgItem(dialog, RETRY),
+                   capture.denied || (capture.stopped && !capture.usingService) ? SW_SHOW : SW_HIDE);
         EnableWindow(GetDlgItem(dialog, CHECK_UPDATE), !demo && !installed);
         InvalidateRect(GetDlgItem(dialog, PREVIEW), nullptr, FALSE);
     }
@@ -633,7 +649,10 @@ class App {
             break;
         case STARTUP:
             if (!startup()) {
-                if (isElevated()) {
+                if (serviceInstalled()) {
+                    if (!setRunKey(true))
+                        message(L"Windows couldn't enable startup.");
+                } else if (isElevated()) {
                     if (!setStartupTask(true))
                         message(L"Windows couldn't enable startup.");
                 } else if (!capture.denied && !capture.stopped) {
@@ -931,7 +950,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int) {
             CloseHandle(mutex);
         return 0;
     }
-    if (!demo && !noElevate && !isElevated() && !inPerfLogUsers()) {
+    if (!demo && !noElevate && !isElevated() && !inPerfLogUsers() && !serviceInstalled()) {
         CloseHandle(mutex);
         HINSTANCE launched =
             ShellExecuteW(nullptr, L"runas", executable().c_str(), arg.empty() ? nullptr : arg.c_str(),

@@ -5,7 +5,7 @@
 )
 $ErrorActionPreference="Stop"
 Set-Location -LiteralPath $PSScriptRoot
-$version="2.0.1"
+$version="2.1.0"
 New-Item -ItemType Directory -Force build, dist | Out-Null
 
 function Get-PinnedFile([string]$Url, [string]$File, [string]$Digest) {
@@ -49,37 +49,62 @@ function Write-ReleaseManifest($File,$Kind,$Name) {
         ConvertTo-Json | Set-Content -Encoding ASCII "dist/$Name.json"
 }
 
+function Sign-Output([string]$File) {
+    if (-not $Release) { return }
+    $signature=Set-AuthenticodeSignature -FilePath $File -Certificate $publisher -HashAlgorithm SHA256
+    $local=$publisher.Thumbprint -eq $public.Thumbprint -and $signature.StatusMessage -match "root certificate which is not trusted"
+    if ($signature.SignerCertificate.Thumbprint -ne $publisher.Thumbprint -or ($signature.Status -ne "Valid" -and -not $local)) {
+        throw $signature.StatusMessage
+    }
+    Write-Host $signature.StatusMessage
+}
+
 foreach ($arch in @("x64","arm64")) {
     if ($Architecture -ne "both" -and $Architecture -ne $arch) { continue }
     $target=if ($arch -eq "x64") { "x86_64" } else { "aarch64" }
     $folder="build/package-$arch"
+    $setupStage="build/setup-$arch"
     $exe="$folder/Neko FPS.exe"
+    $svcExe="$setupStage/service.exe"
     $zip="dist/Neko-FPS-Windows-$arch.zip"
-    New-Item -ItemType Directory -Force "$folder/notices" | Out-Null
+    $setupExe="dist/Neko-FPS-Setup-$arch.exe"
+    New-Item -ItemType Directory -Force "$folder/notices",$setupStage | Out-Null
     & "$tools/$target-w64-mingw32-windres.exe" -I . native/app.rc -O coff -o "build/app-$arch.o"
     if ($LASTEXITCODE) { throw "Resource build failed" }
     & "$tools/$target-w64-mingw32-clang++.exe" -std=c++20 -O2 -static -s -municode -mwindows -DUNICODE -D_UNICODE -Ibuild -Wall -Wno-missing-field-initializers native/main.cpp "build/app-$arch.o" -lgdiplus -lcomctl32 -lcomdlg32 -lwinhttp -lcrypt32 -lbcrypt -lole32 -loleaut32 -luuid -o $exe
     if ($LASTEXITCODE) { throw "Compilation failed for $arch" }
     if ((Get-Item $exe).VersionInfo.ProductVersion -ne $version) { throw "Resource version mismatch" }
-    if ($Release) {
-        $signature=Set-AuthenticodeSignature -FilePath $exe -Certificate $publisher -HashAlgorithm SHA256
-        $local=$publisher.Thumbprint -eq $public.Thumbprint -and $signature.StatusMessage -match "root certificate which is not trusted"
-        if ($signature.SignerCertificate.Thumbprint -ne $publisher.Thumbprint -or ($signature.Status -ne "Valid" -and -not $local)) {
-            throw $signature.StatusMessage
-        }
-        Write-Host $signature.StatusMessage
-    }
+    Sign-Output $exe
+
+    & "$tools/$target-w64-mingw32-windres.exe" -I . native/service.rc -O coff -o "build/service-$arch.o"
+    if ($LASTEXITCODE) { throw "Service resource build failed" }
+    & "$tools/$target-w64-mingw32-clang++.exe" -std=c++20 -O2 -static -s -municode -DUNICODE -D_UNICODE -Wall -Wno-missing-field-initializers native/service.cpp "build/service-$arch.o" -ladvapi32 -o $svcExe
+    if ($LASTEXITCODE) { throw "Service compilation failed for $arch" }
+    if ((Get-Item $svcExe).VersionInfo.ProductVersion -ne $version) { throw "Service version mismatch" }
+    Sign-Output $svcExe
+
     Copy-Item -LiteralPath "LICENSE","Quick start.txt" -Destination $folder
     Copy-Item -LiteralPath "build/PresentMon.txt","build/PresentMon-third-party.txt","build/json-license.txt" -Destination "$folder/notices"
     Copy-Item -LiteralPath "build/$compiler/LICENSE.TXT" -Destination "$folder/notices/llvm.txt"
     Compress-Archive -LiteralPath $exe,"$folder/Quick start.txt","$folder/LICENSE","$folder/notices" -DestinationPath $zip -Force
     Copy-Item -LiteralPath $exe -Destination "dist/Neko-FPS-$arch.exe"
+
+    Copy-Item -LiteralPath $exe -Destination "$setupStage/app.exe" -Force
+    Copy-Item -LiteralPath "build/$compiler/LICENSE.TXT" -Destination "$setupStage/llvm.txt" -Force
+    & "$tools/$target-w64-mingw32-windres.exe" -I $setupStage -I . native/setup.rc -O coff -o "build/setup-$arch.o"
+    if ($LASTEXITCODE) { throw "Installer resource build failed" }
+    & "$tools/$target-w64-mingw32-clang++.exe" -std=c++20 -O2 -static -s -municode -mwindows -DUNICODE -D_UNICODE -Wall -Wno-missing-field-initializers native/setup.cpp "build/setup-$arch.o" -lcomctl32 -lole32 -loleaut32 -lshell32 -luuid -ladvapi32 -o $setupExe
+    if ($LASTEXITCODE) { throw "Installer compilation failed for $arch" }
+    if ((Get-Item $setupExe).VersionInfo.ProductVersion -ne $version) { throw "Installer version mismatch" }
+    Sign-Output $setupExe
+
     if ($Release) {
         Write-ReleaseManifest $exe "native-$arch" "latest-$arch"
         $name=if ($arch -eq "x64") {"latest"} else {"latest-zip-arm64"}
         Write-ReleaseManifest $zip "windows-$arch" $name
+        Write-ReleaseManifest $setupExe "setup-$arch" "latest-setup-$arch"
     }
-    Write-Host "Built $zip"
+    Write-Host "Built $zip and $setupExe"
 }
 if ($Architecture -ne "arm64") {
     & "$tools/x86_64-w64-mingw32-clang++.exe" -std=c++20 -static -DUNICODE -D_UNICODE -Ibuild native/tests.cpp build/app-x64.o -lwinhttp -lcrypt32 -lbcrypt -lole32 -luuid -o build/tests.exe

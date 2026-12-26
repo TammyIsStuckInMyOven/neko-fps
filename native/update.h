@@ -134,7 +134,7 @@ void installUpdate(const string &data) {
     saveFile(staged, data);
     if (!MoveFileExW(path.c_str(), backup.c_str(), MOVEFILE_REPLACE_EXISTING)) {
         DeleteFileW(staged.c_str());
-        throw std::runtime_error("Cannot replace this copy. Download the ZIP at abdulla.one/neko.");
+        throw std::runtime_error("Cannot replace this copy. Download the latest installer at abdulla.one/neko.");
     }
     if (!MoveFileW(staged.c_str(), path.c_str())) {
         MoveFileW(backup.c_str(), path.c_str());

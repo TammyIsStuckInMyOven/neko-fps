@@ -1,0 +1,57 @@
+#pragma code_page(65001)
+#include <windows.h>
+#include "setup_ids.h"
+
+SETUP_ICON ICON "native/neko.ico"
+1 24 "native/setup.manifest"
+
+PAY_APP RCDATA "app.exe"
+PAY_SVC RCDATA "service.exe"
+PAY_PM RCDATA "PresentMon.exe"
+PAY_LICENSE RCDATA "LICENSE"
+PAY_QUICKSTART RCDATA "Quick start.txt"
+PAY_NOTICE_PM RCDATA "build/PresentMon.txt"
+PAY_NOTICE_PM3 RCDATA "build/PresentMon-third-party.txt"
+PAY_NOTICE_JSON RCDATA "build/json-license.txt"
+PAY_NOTICE_LLVM RCDATA "llvm.txt"
+
+DLG_SETUP DIALOGEX 0, 0, 272, 166
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Neko FPS Setup"
+FONT 9, "Segoe UI"
+BEGIN
+    ICON SETUP_ICON, CTL_ICON, 14, 14, 24, 24
+    LTEXT "Neko FPS 2.1.0", CTL_HEADING, 48, 14, 210, 14
+    LTEXT "Installs Neko FPS and its lightweight frame-capture service so FPS works in games automatically with no admin prompts.", CTL_DESC, 48, 30, 210, 28
+    LTEXT "", CTL_PATH, 14, 66, 244, 12
+    AUTOCHECKBOX "Start Neko FPS with Windows", CTL_STARTUP, 14, 84, 220, 13
+    AUTOCHECKBOX "Launch Neko FPS after installing", CTL_LAUNCH, 14, 100, 220, 13
+    LTEXT "", CTL_STATUS, 14, 118, 244, 16
+    PUSHBUTTON "Uninstall", BTN_UNINSTALL, 14, 140, 62, 18
+    DEFPUSHBUTTON "Install", BTN_INSTALL, 134, 140, 60, 18
+    PUSHBUTTON "Cancel", IDCANCEL, 198, 140, 60, 18
+END
+
+1 VERSIONINFO
+ FILEVERSION 2,1,0,0
+ PRODUCTVERSION 2,1,0,0
+ FILEOS 0x40004
+ FILETYPE 1
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904B0"
+  BEGIN
+   VALUE "FileDescription","Neko FPS Installer"
+   VALUE "FileVersion","2.1.0"
+   VALUE "InternalName","Neko-FPS-Setup"
+   VALUE "OriginalFilename","Neko-FPS-Setup.exe"
+   VALUE "ProductName","Neko FPS"
+   VALUE "ProductVersion","2.1.0"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation",0x409,1200
+ END
+END

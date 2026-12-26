@@ -23,6 +23,7 @@
 #include <future>
 #include "json.hpp"
 #include "ids.h"
+#include "service_common.h"
 
 using std::string;
 using std::vector;
@@ -30,7 +31,7 @@ using std::wstring;
 using Json = nlohmann::ordered_json;
 namespace fs = std::filesystem;
 
-constexpr char version[] = "2.0.1";
+constexpr char version[] = "2.1.0";
 #ifdef _M_ARM64
 constexpr char platform[] = "arm64";
 #else
@@ -57,6 +58,54 @@ bool inPerfLogUsers() {
     BOOL member = FALSE;
     bool ok = CheckTokenMembership(nullptr, sid, &member) && member;
     FreeSid(sid);
+    return ok;
+}
+
+bool serviceInstalled() {
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!scm)
+        return false;
+    SC_HANDLE svc = OpenServiceW(scm, kServiceName, SERVICE_QUERY_STATUS);
+    bool exists = svc != nullptr;
+    if (svc)
+        CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
+    return exists;
+}
+
+bool ensureServiceRunning() {
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!scm)
+        return false;
+    SC_HANDLE svc = OpenServiceW(scm, kServiceName, SERVICE_QUERY_STATUS | SERVICE_START);
+    if (!svc)
+        svc = OpenServiceW(scm, kServiceName, SERVICE_QUERY_STATUS);
+    if (!svc) {
+        CloseServiceHandle(scm);
+        return false;
+    }
+    SERVICE_STATUS_PROCESS ssp{};
+    DWORD needed = 0;
+    bool ok = false;
+    if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp),
+                             &needed)) {
+        if (ssp.dwCurrentState == SERVICE_RUNNING) {
+            ok = true;
+        } else if ((ssp.dwCurrentState == SERVICE_STOPPED && StartServiceW(svc, 0, nullptr)) ||
+                   ssp.dwCurrentState == SERVICE_START_PENDING) {
+            for (int i = 0; i < 30; ++i) {
+                Sleep(100);
+                if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp),
+                                         sizeof(ssp), &needed) &&
+                    ssp.dwCurrentState == SERVICE_RUNNING) {
+                    ok = true;
+                    break;
+                }
+            }
+        }
+    }
+    CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
     return ok;
 }
 

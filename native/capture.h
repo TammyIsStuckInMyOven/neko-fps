@@ -50,11 +50,35 @@ class Capture {
         }
     }
 
+    HANDLE connectServicePipe() {
+        if (!ensureServiceRunning())
+            return INVALID_HANDLE_VALUE;
+        for (int attempt = 0; attempt < 10; ++attempt) {
+            HANDLE pipe = CreateFileW(kCapturePipeName, GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (pipe != INVALID_HANDLE_VALUE)
+                return pipe;
+            DWORD err = GetLastError();
+            if (err == ERROR_PIPE_BUSY) {
+                WaitNamedPipeW(kCapturePipeName, 400);
+            } else if (err == ERROR_FILE_NOT_FOUND) {
+                Sleep(150);
+            } else {
+                break;
+            }
+        }
+        return INVALID_HANDLE_VALUE;
+    }
+
   public:
-    bool denied = false, stopped = false;
+    bool denied = false, stopped = false, usingService = false;
 
     void start() {
         session = L"NekoFPS-" + std::to_wstring(GetCurrentProcessId());
+        if (serviceInstalled()) {
+            usingService = true;
+            restart();
+            return;
+        }
         if (folder.empty()) {
             GUID id{};
             CoCreateGuid(&id);
@@ -77,6 +101,17 @@ class Capture {
         pidIndex = chainIndex = timeIndex = -1;
         denied = false;
         stopped = false;
+        if (usingService || serviceInstalled()) {
+            usingService = true;
+            HANDLE pipe = connectServicePipe();
+            if (pipe != INVALID_HANDLE_VALUE) {
+                reader = pipe;
+                stopped = false;
+            } else {
+                stopped = true;
+            }
+            return;
+        }
         if (helper.empty()) {
             start();
             return;
@@ -103,6 +138,8 @@ class Capture {
     }
 
     void parse(const string &line, ULONGLONG now) {
+        if (line.empty() || line[0] == '#')
+            return;
         string lower = line;
         std::transform(lower.begin(), lower.end(), lower.begin(),
                        [](unsigned char c) { return char(std::tolower(c)); });
@@ -150,12 +187,19 @@ class Capture {
             return {};
         DWORD available = 0, count = 0;
         char buffer[32768];
-        for (int i = 0;
-             reader && i < 64 && PeekNamedPipe(reader, nullptr, 0, nullptr, &available, nullptr) && available;
-             i++) {
-            if (!ReadFile(reader, buffer, std::min<DWORD>(available, sizeof(buffer)), &count, nullptr) ||
-                !count)
+        bool broken = false;
+        for (int i = 0; reader && i < 64; i++) {
+            if (!PeekNamedPipe(reader, nullptr, 0, nullptr, &available, nullptr)) {
+                broken = true;
                 break;
+            }
+            if (!available)
+                break;
+            if (!ReadFile(reader, buffer, std::min<DWORD>(available, sizeof(buffer)), &count, nullptr) ||
+                !count) {
+                broken = true;
+                break;
+            }
             pending.append(buffer, count);
         }
         size_t cursor = 0, end;
@@ -169,7 +213,10 @@ class Capture {
         pending.erase(0, cursor);
         if (pending.size() > 65536)
             pending.clear();
-        stopped = process && WaitForSingleObject(process, 0) != WAIT_TIMEOUT;
+        if (usingService)
+            stopped = !reader || broken;
+        else
+            stopped = process && WaitForSingleObject(process, 0) != WAIT_TIMEOUT;
         std::erase_if(chains, [now](auto &item) { return now - item.second.received > 1500; });
         Stats best{};
         for (auto &[key, frames] : chains) {

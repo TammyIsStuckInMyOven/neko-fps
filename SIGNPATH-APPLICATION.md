@@ -7,7 +7,7 @@
 - **Project page:** https://abdulla.one/neko/
 - **Project description:** Neko FPS is a free, open-source Windows frame-rate overlay. It reads local presentation events through the unmodified PresentMon helper and displays FPS, frame time, and 1% low beside a reactive text neko. Profiles and readings stay on the user's computer. It has no account or telemetry service.
 - **License:** MIT. The source repository contains the license and notices for the unmodified PresentMon helper, nlohmann/json, and LLVM runtime.
-- **Release artifacts to sign:** Neko FPS x64 and ARM64 Windows executables built from this repository's source. PresentMon remains an unmodified upstream executable and is not signed by Neko FPS.
+- **Release artifacts to sign:** Neko FPS (`Neko FPS.exe`), its capture service (`NekoFPSService.exe`), and its installer (`Neko-FPS-Setup-*.exe`) for Windows x64 and ARM64 built from this repository's source. PresentMon remains an unmodified upstream executable and is not signed by Neko FPS.
 - **Build process:** `build.ps1` pins and verifies its compiler and dependencies, builds x64 and ARM64 from source, runs native x64 tests, and creates portable ZIP files. GitHub Actions builds unsigned validation artifacts; the maintainer reviews releases and signs the project's binaries.
 
 ## Maintainer and roles

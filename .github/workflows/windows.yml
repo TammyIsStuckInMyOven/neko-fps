@@ -25,6 +25,7 @@ jobs:
         with:
           name: neko-fps-windows
           path: |
+            dist/Neko-FPS-Setup-*.exe
             dist/Neko-FPS-Windows-*.zip
             dist/Neko-FPS-*.exe
           if-no-files-found: error

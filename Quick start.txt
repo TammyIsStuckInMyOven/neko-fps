@@ -1,15 +1,17 @@
-﻿Neko FPS 2.0.1  |  Windows
+﻿Neko FPS 2.1.0  |  Windows
 
-Extract the ZIP and open Neko FPS.exe. Left-click the cat near the clock
-for settings. Right-click for quick controls. Settings save automatically.
-The ARM64 edition requires Windows 11 with x64 app support for PresentMon.
+Run Neko-FPS-Setup to install cleanly into Program Files with Start Menu
+access and the background capture service (zero UAC prompts after install).
+Or extract the portable ZIP and run Neko FPS.exe directly. Left-click the
+cat near the clock for settings. Right-click for quick controls. Settings
+save automatically. The ARM64 edition requires Windows 11 with x64 app
+support for PresentMon.
 
-Windows requires administrator permission (or Performance Log Users
-membership) to read game frame rates. Neko FPS automatically asks for
-permission on launch when needed—approve the prompt so FPS works right away.
-Turning on Start with Windows creates a per-user Windows logon task so FPS
-capture starts automatically after reboot without a UAC prompt. Neko FPS
-never changes your group memberships.
+With the installer, the lightweight Neko FPS Capture Service only runs
+PresentMon while Neko FPS is open and streams read-only frame timestamps so
+you never see admin prompts again. In portable mode, Neko FPS asks for
+admin permission on launch unless your account is in Performance Log Users.
+Neko FPS never changes your group memberships.
 
 Ctrl + Alt + F6    Drag the overlay once, then it becomes click-through again
 Ctrl + Alt + F7    Snap to the next corner
@@ -33,6 +35,8 @@ ZIP's SHA-256 with the download page. Updates check abdulla.one on launch
 and daily, verify the signature and checksum, and take effect on reopening.
 Disable Automatic updates to check manually. FPS data stays on your PC.
 
-To remove the app, turn off Start with Windows, quit, delete the extracted
-folder and optionally remove %LOCALAPPDATA%\NekoFPS. The notices folder
-contains the licenses for PresentMon, nlohmann/json and the LLVM runtime.
+To remove an installed copy, uninstall Neko FPS from Windows Installed apps
+(or run Uninstall.exe in Program Files\Neko FPS). To remove a portable copy,
+turn off Start with Windows, quit, delete the extracted folder and optionally
+remove %LOCALAPPDATA%\NekoFPS. The notices folder contains the licenses for
+PresentMon, nlohmann/json and the LLVM runtime.

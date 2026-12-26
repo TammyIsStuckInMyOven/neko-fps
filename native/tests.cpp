@@ -9,6 +9,7 @@ int main(int argc, char **argv) {
     assert(defaultKeys[3] == MAKEWORD(VK_F9, HOTKEYF_CONTROL | HOTKEYF_ALT));
     (void)isElevated();
     (void)inPerfLogUsers();
+    (void)serviceInstalled();
     for (auto mode : moods)
         for (auto tint : tints) {
             Json prefs = defaults;
@@ -51,10 +52,12 @@ int main(int argc, char **argv) {
     assert(capture.denied);
     Capture v2;
     v2.select(77);
+    v2.parse("#ping", 0);
     v2.parse("Application,ProcessID,SwapChainAddress,CPUStartTime,MsBetweenPresents", 0);
+    v2.parse("#ping", 5);
     v2.parse("robloxplayerbeta.exe,77,B,2.000,0", 10);
     v2.parse("robloxplayerbeta.exe,77,B,2.008,8", 20);
-    assert(v2.poll(20, false).fps == 125);
+    assert(v2.poll(20, false).fps == 125 && !v2.denied);
     RECT mon{0, 0, 1920, 1080}, windowed{100, 100, 1380, 820}, borderless{1, 0, 1919, 1080};
     assert(gameMatch(L"WINDOWSCLIENT", L"c:\\users\\u\\appdata\\local\\roblox\\versions\\v1\\robloxplayerbeta.exe",
                      windowed, mon, true));
