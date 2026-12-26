@@ -49,6 +49,17 @@ bool isElevated() {
     return ok;
 }
 
+bool inPerfLogUsers() {
+    SID_IDENTIFIER_AUTHORITY ntAuthority = SECURITY_NT_AUTHORITY;
+    PSID sid = nullptr;
+    if (!AllocateAndInitializeSid(&ntAuthority, 2, SECURITY_BUILTIN_DOMAIN_RID, 559, 0, 0, 0, 0, 0, 0, &sid))
+        return false;
+    BOOL member = FALSE;
+    bool ok = CheckTokenMembership(nullptr, sid, &member) && member;
+    FreeSid(sid);
+    return ok;
+}
+
 wstring currentUserAccount() {
     HANDLE token = nullptr;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))

@@ -4,12 +4,12 @@ Extract the ZIP and open Neko FPS.exe. Left-click the cat near the clock
 for settings. Right-click for quick controls. Settings save automatically.
 The ARM64 edition requires Windows 11 with x64 app support for PresentMon.
 
-If Windows blocks frame capture, choose Enable FPS and review the Windows
-permission prompt. Turning on Start with Windows while elevated creates a
-per-user Windows logon task so FPS capture works after reboot without a UAC
-prompt. A PC admin can also grant Performance Log Users membership as an
-alternative (sign out and back in after a membership change). Neko FPS never
-changes your group memberships.
+Windows requires administrator permission (or Performance Log Users
+membership) to read game frame rates. Neko FPS automatically asks for
+permission on launch when needed—approve the prompt so FPS works right away.
+Turning on Start with Windows creates a per-user Windows logon task so FPS
+capture starts automatically after reboot without a UAC prompt. Neko FPS
+never changes your group memberships.
 
 Ctrl + Alt + F6    Drag the overlay once, then it becomes click-through again
 Ctrl + Alt + F7    Snap to the next corner

@@ -923,9 +923,28 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command, int) {
     while (!arg.empty() && iswspace(arg.back()))
         arg.pop_back();
     bool demo = arg == L"--preview";
-    HANDLE mutex = CreateMutexW(nullptr, FALSE, demo ? L"Local\\NekoFPS.Preview" : L"Local\\NekoFPS.Overlay");
-    if (!mutex || GetLastError() == ERROR_ALREADY_EXISTS)
+    bool noElevate = arg == L"--no-elevate";
+    const wchar_t *mutexName = demo ? L"Local\\NekoFPS.Preview" : L"Local\\NekoFPS.Overlay";
+    HANDLE mutex = CreateMutexW(nullptr, FALSE, mutexName);
+    if (!mutex || GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (mutex)
+            CloseHandle(mutex);
         return 0;
+    }
+    if (!demo && !noElevate && !isElevated() && !inPerfLogUsers()) {
+        CloseHandle(mutex);
+        HINSTANCE launched =
+            ShellExecuteW(nullptr, L"runas", executable().c_str(), arg.empty() ? nullptr : arg.c_str(),
+                          nullptr, SW_SHOWNORMAL);
+        if (reinterpret_cast<INT_PTR>(launched) > 32)
+            return 0;
+        mutex = CreateMutexW(nullptr, FALSE, mutexName);
+        if (!mutex || GetLastError() == ERROR_ALREADY_EXISTS) {
+            if (mutex)
+                CloseHandle(mutex);
+            return 0;
+        }
+    }
     Gdiplus::GdiplusStartupInput input;
     ULONG_PTR token;
     Gdiplus::GdiplusStartup(&token, &input, nullptr);

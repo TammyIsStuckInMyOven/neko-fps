@@ -7,6 +7,8 @@ int main(int argc, char **argv) {
     styles = Json::parse(resource(STYLES));
     assert(defaultKeys[0] == MAKEWORD(VK_F6, HOTKEYF_CONTROL | HOTKEYF_ALT));
     assert(defaultKeys[3] == MAKEWORD(VK_F9, HOTKEYF_CONTROL | HOTKEYF_ALT));
+    (void)isElevated();
+    (void)inPerfLogUsers();
     for (auto mode : moods)
         for (auto tint : tints) {
             Json prefs = defaults;
