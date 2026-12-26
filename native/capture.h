@@ -26,20 +26,63 @@ class Capture {
         return child.hProcess;
     }
 
+    void stopProcess() {
+        if (process) {
+            if (WaitForSingleObject(process, 0) == WAIT_TIMEOUT) {
+                if (auto stop = startProcess(L"--terminate_existing_session")) {
+                    WaitForSingleObject(stop, 1800);
+                    CloseHandle(stop);
+                }
+                if (reader) {
+                    CloseHandle(reader);
+                    reader = nullptr;
+                }
+                if (WaitForSingleObject(process, 1500) == WAIT_TIMEOUT)
+                    TerminateProcess(process, 0);
+                WaitForSingleObject(process, 500);
+            }
+            CloseHandle(process);
+            process = nullptr;
+        }
+        if (reader) {
+            CloseHandle(reader);
+            reader = nullptr;
+        }
+    }
+
   public:
     bool denied = false, stopped = false;
 
     void start() {
         session = L"NekoFPS-" + std::to_wstring(GetCurrentProcessId());
-        GUID id{};
-        CoCreateGuid(&id);
-        wchar_t guid[48]{};
-        StringFromGUID2(id, guid, 48);
-        folder = fs::temp_directory_path() / (L"NekoFPS-" + wstring(guid));
-        if (!fs::create_directory(folder))
-            throw std::runtime_error("Cannot create capture folder");
-        helper = folder / L"PresentMon.exe";
-        saveFile(helper, resource(CAPTURE));
+        if (folder.empty()) {
+            GUID id{};
+            CoCreateGuid(&id);
+            wchar_t guid[48]{};
+            StringFromGUID2(id, guid, 48);
+            folder = fs::temp_directory_path() / (L"NekoFPS-" + wstring(guid));
+            if (!fs::create_directory(folder))
+                throw std::runtime_error("Cannot create capture folder");
+            helper = folder / L"PresentMon.exe";
+        }
+        if (!fs::exists(helper))
+            saveFile(helper, resource(CAPTURE));
+        restart();
+    }
+
+    void restart() {
+        stopProcess();
+        pending.clear();
+        chains.clear();
+        pidIndex = chainIndex = timeIndex = -1;
+        denied = false;
+        stopped = false;
+        if (helper.empty()) {
+            start();
+            return;
+        }
+        if (!fs::exists(helper))
+            saveFile(helper, resource(CAPTURE));
         SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
         HANDLE writer{};
         if (!CreatePipe(&reader, &writer, &sa, 262144))
@@ -60,7 +103,11 @@ class Capture {
     }
 
     void parse(const string &line, ULONGLONG now) {
-        if (line.find("access denied") != string::npos)
+        string lower = line;
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return char(std::tolower(c)); });
+        if (lower.find("access denied") != string::npos ||
+            lower.find("performance log users") != string::npos)
             denied = true;
         bool header = line.starts_with("Application,");
         if (!header && (!selected || timeIndex < 0))
@@ -81,7 +128,7 @@ class Capture {
                     pidIndex = index;
                 if (field == "SwapChainAddress")
                     chainIndex = index;
-                if (field == "TimeInSeconds")
+                if (field == "TimeInSeconds" || field == "CPUStartTime")
                     timeIndex = index;
             } else {
                 if (index == timeIndex)
@@ -104,9 +151,10 @@ class Capture {
         DWORD available = 0, count = 0;
         char buffer[32768];
         for (int i = 0;
-             reader && i < 16 && PeekNamedPipe(reader, nullptr, 0, nullptr, &available, nullptr) && available;
+             reader && i < 64 && PeekNamedPipe(reader, nullptr, 0, nullptr, &available, nullptr) && available;
              i++) {
-            if (!ReadFile(reader, buffer, std::min<DWORD>(available, sizeof(buffer)), &count, nullptr))
+            if (!ReadFile(reader, buffer, std::min<DWORD>(available, sizeof(buffer)), &count, nullptr) ||
+                !count)
                 break;
             pending.append(buffer, count);
         }
@@ -133,30 +181,44 @@ class Capture {
     }
 
     ~Capture() {
-        if (process) {
-            if (WaitForSingleObject(process, 0) == WAIT_TIMEOUT) {
-                if (auto stop = startProcess(L"--terminate_existing_session")) {
-                    WaitForSingleObject(stop, 1800);
-                    CloseHandle(stop);
-                }
-                if (reader) {
-                    CloseHandle(reader);
-                    reader = nullptr;
-                }
-                if (WaitForSingleObject(process, 1500) == WAIT_TIMEOUT)
-                    TerminateProcess(process, 0);
-                WaitForSingleObject(process, 500);
-            }
-            CloseHandle(process);
-        }
-        if (reader)
-            CloseHandle(reader);
+        stopProcess();
         if (!helper.empty())
             DeleteFileW(helper.c_str());
         if (!folder.empty())
             RemoveDirectoryW(folder.c_str());
     }
 };
+
+DWORD foregroundPid(HWND hwnd) {
+    DWORD owner = 0;
+    GetWindowThreadProcessId(hwnd, &owner);
+    if (!owner)
+        return 0;
+    wchar_t name[128]{};
+    GetClassNameW(hwnd, name, 128);
+    if (wstring(name) == L"ApplicationFrameWindow") {
+        struct Probe {
+            DWORD host;
+            DWORD child = 0;
+        } probe{owner};
+        EnumChildWindows(
+            hwnd,
+            [](HWND child, LPARAM lp) -> BOOL {
+                auto *p = reinterpret_cast<Probe *>(lp);
+                DWORD pid = 0;
+                GetWindowThreadProcessId(child, &pid);
+                if (pid && pid != p->host) {
+                    p->child = pid;
+                    return FALSE;
+                }
+                return TRUE;
+            },
+            reinterpret_cast<LPARAM>(&probe));
+        if (probe.child)
+            return probe.child;
+    }
+    return owner;
+}
 
 wstring processPath(DWORD pid) {
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -177,10 +239,7 @@ string gameKey(const wstring &path) {
     return string(utf8.begin(), utf8.end());
 }
 
-bool gameWindow(HWND hwnd, const wstring &path, RECT monitor, bool filter) {
-    wchar_t name[128]{};
-    GetClassNameW(hwnd, name, 128);
-    wstring cls(name);
+bool gameMatch(const wstring &cls, const wstring &path, RECT area, RECT monitor, bool filter) {
     if (cls == L"Progman" || cls == L"WorkerW" || cls == L"Shell_TrayWnd" || cls == L"Shell_SecondaryTrayWnd")
         return false;
     if (!filter)
@@ -206,18 +265,51 @@ bool gameWindow(HWND hwnd, const wstring &path, RECT monitor, bool filter) {
                                            "epicgameslauncher.exe",
                                            "galaxyclient.exe",
                                            "applicationframehost.exe",
-                                           "dwm.exe"};
-    if (std::find(ignored.begin(), ignored.end(), exe) != ignored.end())
+                                           "dwm.exe",
+                                           "riotclientux.exe",
+                                           "riotclientservices.exe",
+                                           "battle.net.exe"};
+    if (!exe.empty() && std::find(ignored.begin(), ignored.end(), exe) != ignored.end())
         return false;
     if (cls == L"UnityWndClass" || cls == L"UnrealWindow" || cls == L"Valve001" || cls == L"SDL_app" ||
-        cls == L"GLFW30" || exe.ends_with("-shipping.exe"))
+        cls == L"GLFW30" || cls == L"LWJGL" || cls == L"WINDOWSCLIENT" || cls == L"RiotWindowClass" ||
+        cls == L"TankWindowClass" || cls == L"Respawn001" || cls == L"CryENGINE" ||
+        cls == L"LaunchUnrealUWindowsClient" || cls == L"R6Game" || exe.ends_with("-shipping.exe") ||
+        exe == "robloxplayerbeta.exe" || exe == "robloxplayer.exe" || exe == "minecraft.windows.exe")
         return true;
-    for (auto dir :
-         {L"\\steamapps\\", L"\\games\\", L"\\gog games\\", L"\\epic games\\", L"\\xboxgames\\",
-          L"\\myvideogames\\", L"\\riot games\\", L"\\ubisoft game launcher\\games\\", L"\\ea games\\"})
+    for (auto dir : {L"\\steamapps\\",
+                     L"\\games\\",
+                     L"\\gog games\\",
+                     L"\\epic games\\",
+                     L"\\xboxgames\\",
+                     L"\\myvideogames\\",
+                     L"\\riot games\\",
+                     L"\\ubisoft game launcher\\games\\",
+                     L"\\ea games\\",
+                     L"\\ea desktop\\",
+                     L"\\origin games\\",
+                     L"\\battle.net\\",
+                     L"\\blizzard\\",
+                     L"\\overwatch\\",
+                     L"\\rockstar games\\",
+                     L"\\hoyoverse\\",
+                     L"\\roblox\\",
+                     L"\\.lunarclient\\",
+                     L"\\.minecraft\\",
+                     L"\\prismlauncher\\",
+                     L"\\badlion\\",
+                     L"\\modrinth\\",
+                     L"\\curseforge\\"})
         if (path.find(dir) != wstring::npos)
             return true;
+    return area.right > area.left && area.bottom > area.top && area.left <= monitor.left + 2 &&
+           area.top <= monitor.top + 2 && area.right >= monitor.right - 2 && area.bottom >= monitor.bottom - 2;
+}
+
+bool gameWindow(HWND hwnd, const wstring &path, RECT monitor, bool filter) {
+    wchar_t name[128]{};
+    GetClassNameW(hwnd, name, 128);
     RECT area{};
-    return GetWindowRect(hwnd, &area) && area.left <= monitor.left && area.top <= monitor.top &&
-           area.right >= monitor.right && area.bottom >= monitor.bottom;
+    GetWindowRect(hwnd, &area);
+    return gameMatch(name, path, area, monitor, filter);
 }

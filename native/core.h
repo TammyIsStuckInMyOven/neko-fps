@@ -13,6 +13,8 @@
 #include <bcrypt.h>
 #include <wincrypt.h>
 #include <winhttp.h>
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <deque>
@@ -28,12 +30,51 @@ using std::wstring;
 using Json = nlohmann::ordered_json;
 namespace fs = std::filesystem;
 
-constexpr char version[] = "2.0.0";
+constexpr char version[] = "2.0.1";
 #ifdef _M_ARM64
 constexpr char platform[] = "arm64";
 #else
 constexpr char platform[] = "x64";
 #endif
+
+bool isElevated() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return false;
+    TOKEN_ELEVATION elevation{};
+    DWORD size = 0;
+    bool ok = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size) &&
+              elevation.TokenIsElevated;
+    CloseHandle(token);
+    return ok;
+}
+
+wstring currentUserAccount() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return {};
+    DWORD needed = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
+    vector<BYTE> buf(needed);
+    wstring account;
+    if (needed && GetTokenInformation(token, TokenUser, buf.data(), needed, &needed)) {
+        auto *user = reinterpret_cast<TOKEN_USER *>(buf.data());
+        DWORD nameLen = 0, domainLen = 0;
+        SID_NAME_USE use{};
+        LookupAccountSidW(nullptr, user->User.Sid, nullptr, &nameLen, nullptr, &domainLen, &use);
+        if (nameLen) {
+            wstring name(nameLen, 0), domain(domainLen, 0);
+            if (LookupAccountSidW(nullptr, user->User.Sid, name.data(), &nameLen, domain.data(), &domainLen,
+                                  &use)) {
+                name.resize(nameLen);
+                domain.resize(domainLen);
+                account = domain.empty() ? name : (domain + L"\\" + name);
+            }
+        }
+    }
+    CloseHandle(token);
+    return account;
+}
 
 wstring wide(const string &s) {
     int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);

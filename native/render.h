@@ -93,6 +93,15 @@ class Hud {
     HWND hwnd;
     std::unique_ptr<Surface> surface;
     wstring last;
+    ULONGLONG lastTopmost = 0;
+
+    void ensureTopmost(ULONGLONG now, bool force) {
+        if (force || now - lastTopmost >= 1000) {
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+            lastTopmost = now;
+        }
+    }
 
   public:
     explicit Hud(HWND window) : hwnd(window) {}
@@ -100,10 +109,11 @@ class Hud {
         if (!last.empty())
             ShowWindow(hwnd, SW_HIDE);
         last.clear();
+        lastTopmost = 0;
     }
 
     void draw(const RECT &area, const Json &style, const Expression &cat, Stats stat, bool dragging,
-              const wstring &status = {}) {
+              const wstring &status = {}, bool raise = false) {
         int metrics = status.empty() ? style.at("metrics").get<int>() : 0;
         int h = 2 * style.at("size").get<int>();
         int w = MulDiv(136 + ((metrics & 1) ? 87 : 0) + ((metrics & 2) ? 68 : 0), h, 30);
@@ -125,8 +135,12 @@ class Hud {
         for (auto part : {x, y, w, h, opacity, int(cat.colour), stat.fps, int(dragging),
                           int(style.at("transparent").get<bool>())})
             frame += L"/" + std::to_wstring(part);
-        if (frame == last)
+        ULONGLONG now = GetTickCount64();
+        if (frame == last) {
+            if (!dragging)
+                ensureTopmost(now, raise);
             return;
+        }
         if (!surface || surface->width != w || surface->height != h)
             surface = std::make_unique<Surface>(w, h);
         if (!surface->pixels)
@@ -141,9 +155,9 @@ class Hud {
         SIZE size{w, h};
         BLENDFUNCTION blend{AC_SRC_OVER, 0, BYTE(255 * opacity / 100), AC_SRC_ALPHA};
         if (UpdateLayeredWindow(hwnd, nullptr, &at, &size, surface->dc, &origin, 0, &blend, ULW_ALPHA)) {
-            if (last.empty())
-                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            bool wasHidden = last.empty();
             last = frame;
+            ensureTopmost(now, wasHidden || raise);
         }
     }
 };

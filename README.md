@@ -19,7 +19,7 @@ Left-click the tray cat to open settings. Add a game's executable to remember it
 
 The display uses a rolling second of application presentation intervals from [PresentMon](https://github.com/GameTechDev/PresentMon). Frame time is their average in milliseconds. The 1% low is 1000 divided by the mean of the slowest 1% of intervals, rounded up to at least one interval. The busiest foreground swap chain supplies the readings.
 
-The app tries normal user privileges first. If Windows denies access to tracing, **Enable FPS** requests elevation for that session. An administrator can separately grant Performance Log Users membership. The app does not change group membership. Start with Windows is an optional per-user Run entry. To uninstall, turn off that option, quit, delete the extracted folder and optionally remove `%LOCALAPPDATA%\NekoFPS`.
+The app tries normal user privileges first. If Windows denies access to tracing, **Enable FPS** requests elevation for capture. When **Start with Windows** is enabled while elevated, Neko FPS registers a per-user Windows logon task so capture starts automatically after reboot without a UAC prompt; otherwise it uses a per-user Run entry. An administrator can separately grant Performance Log Users membership. The app does not change group membership. To uninstall, turn off **Start with Windows**, quit, delete the extracted folder and optionally remove `%LOCALAPPDATA%\NekoFPS`.
 
 ## Build
 

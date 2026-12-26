@@ -5,7 +5,7 @@
 )
 $ErrorActionPreference="Stop"
 Set-Location -LiteralPath $PSScriptRoot
-$version="2.0.0"
+$version="2.0.1"
 New-Item -ItemType Directory -Force build, dist | Out-Null
 
 function Get-PinnedFile([string]$Url, [string]$File, [string]$Digest) {
@@ -58,7 +58,7 @@ foreach ($arch in @("x64","arm64")) {
     New-Item -ItemType Directory -Force "$folder/notices" | Out-Null
     & "$tools/$target-w64-mingw32-windres.exe" -I . native/app.rc -O coff -o "build/app-$arch.o"
     if ($LASTEXITCODE) { throw "Resource build failed" }
-    & "$tools/$target-w64-mingw32-clang++.exe" -std=c++20 -O2 -static -s -municode -mwindows -DUNICODE -D_UNICODE -Ibuild -Wall -Wno-missing-field-initializers native/main.cpp "build/app-$arch.o" -lgdiplus -lcomctl32 -lcomdlg32 -lwinhttp -lcrypt32 -lbcrypt -lole32 -luuid -o $exe
+    & "$tools/$target-w64-mingw32-clang++.exe" -std=c++20 -O2 -static -s -municode -mwindows -DUNICODE -D_UNICODE -Ibuild -Wall -Wno-missing-field-initializers native/main.cpp "build/app-$arch.o" -lgdiplus -lcomctl32 -lcomdlg32 -lwinhttp -lcrypt32 -lbcrypt -lole32 -loleaut32 -luuid -o $exe
     if ($LASTEXITCODE) { throw "Compilation failed for $arch" }
     if ((Get-Item $exe).VersionInfo.ProductVersion -ne $version) { throw "Resource version mismatch" }
     if ($Release) {

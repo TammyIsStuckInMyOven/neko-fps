@@ -45,6 +45,22 @@ int main(int argc, char **argv) {
     assert(capture.poll(20, true).fps == 100);
     capture.select(42);
     assert(!capture.poll(30, false).fps);
+    capture.parse("error: failed to start trace session: Access Denied.", 40);
+    assert(capture.denied);
+    Capture v2;
+    v2.select(77);
+    v2.parse("Application,ProcessID,SwapChainAddress,CPUStartTime,MsBetweenPresents", 0);
+    v2.parse("robloxplayerbeta.exe,77,B,2.000,0", 10);
+    v2.parse("robloxplayerbeta.exe,77,B,2.008,8", 20);
+    assert(v2.poll(20, false).fps == 125);
+    RECT mon{0, 0, 1920, 1080}, windowed{100, 100, 1380, 820}, borderless{1, 0, 1919, 1080};
+    assert(gameMatch(L"WINDOWSCLIENT", L"c:\\users\\u\\appdata\\local\\roblox\\versions\\v1\\robloxplayerbeta.exe",
+                     windowed, mon, true));
+    assert(gameMatch(L"LWJGL", L"c:\\users\\u\\.lunarclient\\jre\\bin\\javaw.exe", windowed, mon, true));
+    assert(gameMatch(L"UnrealWindow", L"", windowed, mon, true));
+    assert(gameMatch(L"CustomGame", L"c:\\custom\\mygame.exe", borderless, mon, true));
+    assert(!gameMatch(L"Chrome_WidgetWin_1", L"c:\\program files\\brave\\brave.exe", mon, mon, true));
+    assert(!gameMatch(L"Progman", L"c:\\windows\\explorer.exe", mon, mon, false));
     auto legacy = fs::temp_directory_path() / (L"neko-config-test-" + std::to_wstring(GetCurrentProcessId()));
     saveFile(legacy, R"({"size":24,"corner":2,"games":false,"color":"Rose"})");
     auto settings = loadConfig(legacy);
